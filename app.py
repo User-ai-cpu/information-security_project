@@ -1,0 +1,1222 @@
+"""
+AI-NIDS — app.py
+
+Streamlit dashboard entry point.
+
+Run with:
+    streamlit run app.py
+
+Pages
+-----
+1. Overview          — project status, model status, key counts
+2. Analyse Traffic   — upload CSV, run detection, show progress
+3. Alerts            — searchable, filterable alert list
+4. Flow Details      — individual flow inspection
+5. Visual Analytics  — charts and time trends
+6. Model Evaluation  — metrics, confusion matrices, comparison
+7. Export            — download results as CSV
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sys
+import time
+import traceback
+from pathlib import Path
+
+# ── Make src/ importable without installing the package ──────────────────────
+_ROOT = Path(__file__).parent.resolve()
+_SRC = _ROOT / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+from nids.utils import load_config, get_logger, Timer
+from nids.hybrid_detector import AlertStatus
+
+logger = get_logger("app")
+
+# ---------------------------------------------------------------------------
+# Page config — must be the FIRST Streamlit call
+# ---------------------------------------------------------------------------
+st.set_page_config(
+    page_title="AI-NIDS | Network Intrusion Detection",
+    page_icon="🛡️",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# ---------------------------------------------------------------------------
+# Dark professional theme — injected via markdown
+# ---------------------------------------------------------------------------
+st.markdown(
+    """
+    <style>
+    /* ── Global background ── */
+    .stApp { background-color: #0d1117; color: #c9d1d9; }
+    section[data-testid="stSidebar"] { background-color: #161b22; }
+    .stApp header { background-color: #0d1117; }
+
+    /* ── Cards / metric boxes ── */
+    div[data-testid="metric-container"] {
+        background-color: #161b22;
+        border: 1px solid #30363d;
+        border-radius: 8px;
+        padding: 16px 20px;
+    }
+
+    /* ── Alert colour badges ── */
+    .badge-attack  { background:#e74c3c; color:#fff; padding:3px 10px; border-radius:4px; font-size:12px; }
+    .badge-anomaly { background:#f39c12; color:#fff; padding:3px 10px; border-radius:4px; font-size:12px; }
+    .badge-ok      { background:#2ecc71; color:#fff; padding:3px 10px; border-radius:4px; font-size:12px; }
+
+    /* ── DataFrames ── */
+    .stDataFrame { border: 1px solid #30363d; border-radius: 6px; }
+
+    /* ── Tabs ── */
+    button[data-baseweb="tab"] { color: #8b949e; }
+    button[data-baseweb="tab"][aria-selected="true"] { color: #58a6ff; border-bottom: 2px solid #58a6ff; }
+
+    /* ── Info / warning / error boxes ── */
+    .stAlert { border-radius: 6px; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# ---------------------------------------------------------------------------
+# Session-state keys
+# ---------------------------------------------------------------------------
+_STATE_KEYS = {
+    "results_df": None,          # full analysis results DataFrame
+    "raw_df": None,              # raw loaded DataFrame (for display)
+    "summary": None,             # analysis summary dict
+    "supervised_artefact": None, # loaded supervised model artefact
+    "anomaly_artefact": None,    # loaded anomaly model artefact
+    "config": None,              # settings dict
+    "analysis_done": False,
+    "models_loaded": False,
+    "selected_flow_idx": None,
+}
+
+for key, default in _STATE_KEYS.items():
+    if key not in st.session_state:
+        st.session_state[key] = default
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+@st.cache_data(show_spinner=False)
+def _load_config_cached(config_path: str) -> dict:
+    try:
+        return load_config(config_path)
+    except FileNotFoundError:
+        return {}
+
+
+def _load_models(config: dict) -> tuple[object | None, object | None]:
+    """Attempt to load saved model artefacts from disk."""
+    import joblib
+    cfg_paths = config.get("paths", {})
+    cfg_sup = config.get("supervised", {})
+    cfg_an = config.get("anomaly", {})
+
+    model_dir = Path(cfg_paths.get("model_dir", "models"))
+    sup_path = model_dir / cfg_sup.get("model_filename", "supervised_pipeline.joblib")
+    an_path = model_dir / cfg_an.get("model_filename", "anomaly_pipeline.joblib")
+
+    supervised = None
+    anomaly = None
+
+    if sup_path.exists():
+        try:
+            supervised = joblib.load(sup_path)
+            logger.info("Loaded supervised model from %s", sup_path)
+        except Exception as exc:
+            st.warning(f"⚠️ Could not load supervised model: {exc}")
+
+    if an_path.exists():
+        try:
+            anomaly = joblib.load(an_path)
+            logger.info("Loaded anomaly model from %s", an_path)
+        except Exception as exc:
+            st.warning(f"⚠️ Could not load anomaly model: {exc}")
+
+    return supervised, anomaly
+
+
+def _status_badge(status: str) -> str:
+    if status == "LIKELY_KNOWN_ATTACK":
+        return '<span class="badge-attack">⚠ LIKELY ATTACK</span>'
+    elif status == "ANOMALOUS_REVIEW":
+        return '<span class="badge-anomaly">🔍 INVESTIGATE</span>'
+    return '<span class="badge-ok">✓ NO ALERT</span>'
+
+
+# ---------------------------------------------------------------------------
+# Sidebar
+# ---------------------------------------------------------------------------
+
+with st.sidebar:
+    st.title("🛡️ AI-NIDS")
+    st.caption("Network Intrusion Detection System\n*(Offline Analysis Mode)*")
+    st.divider()
+
+    page = st.radio(
+        "Navigation",
+        [
+            "🏠 Overview",
+            "🗂️ Dataset & Training",
+            "🔍 Analyse Traffic",
+            "🚨 Alerts",
+            "📋 Flow Details",
+            "📊 Visual Analytics",
+            "📈 Model Evaluation",
+            "💾 Export",
+        ],
+        label_visibility="collapsed",
+    )
+
+    st.divider()
+    # Model status indicators
+    st.subheader("Model Status")
+    config = _load_config_cached(str(_ROOT / "config" / "settings.yaml"))
+    st.session_state["config"] = config
+
+    if config:
+        sup_ok = (
+            Path(config.get("paths", {}).get("model_dir", "models"))
+            / config.get("supervised", {}).get("model_filename", "supervised_pipeline.joblib")
+        ).exists()
+        an_ok = (
+            Path(config.get("paths", {}).get("model_dir", "models"))
+            / config.get("anomaly", {}).get("model_filename", "anomaly_pipeline.joblib")
+        ).exists()
+
+        st.markdown(
+            f"{'🟢' if sup_ok else '🔴'} Supervised (Random Forest)\n\n"
+            f"{'🟢' if an_ok else '🔴'} Anomaly (Isolation Forest)"
+        )
+    else:
+        st.warning("settings.yaml not found.")
+
+    st.divider()
+    st.caption(
+        "⚠ **Offline analysis only.**\n\n"
+        "Results are model-generated assessments, "
+        "not confirmed incident conclusions."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Page 1 — Overview
+# ---------------------------------------------------------------------------
+
+if page == "🏠 Overview":
+    st.title("🛡️ AI-Based Network Intrusion Detection System")
+    st.markdown(
+        """
+        **Academic prototype** — offline analysis of labelled network-traffic datasets.
+
+        > ⚠️ This system **does not** monitor live networks, block traffic,
+        > or guarantee detection of zero-day attacks.
+        > All outputs are model-generated assessments requiring human review.
+        """
+    )
+
+    col1, col2, col3, col4 = st.columns(4)
+    results_df = st.session_state.get("results_df")
+
+    total = len(results_df) if results_df is not None else 0
+    n_attack = int((results_df["alert_status"] == "LIKELY_KNOWN_ATTACK").sum()) if results_df is not None else 0
+    n_anomaly = int((results_df["alert_status"] == "ANOMALOUS_REVIEW").sum()) if results_df is not None else 0
+    n_ok = int((results_df["alert_status"] == "NO_ALERT").sum()) if results_df is not None else 0
+
+    col1.metric("Total Flows Analysed", f"{total:,}")
+    col2.metric("Likely Attacks", f"{n_attack:,}", delta=None)
+    col3.metric("Anomalies (Investigate)", f"{n_anomaly:,}", delta=None)
+    col4.metric("No Alert", f"{n_ok:,}", delta=None)
+
+    st.divider()
+    st.subheader("How it works")
+    st.markdown(
+        """
+        | Layer | Method | Purpose |
+        |---|---|---|
+        | **Model A** | Random Forest classifier | Detect known DDoS / attack patterns |
+        | **Model B** | Isolation Forest | Flag unusual traffic (not seen in training) |
+        | **Hybrid** | Rule-based decision layer | Combine both for a final alert status |
+
+        **Alert statuses:**
+        - 🔴 `LIKELY_KNOWN_ATTACK` — supervised model predicts an attack class with high confidence
+        - 🟡 `ANOMALOUS_REVIEW` — anomaly detector flags unusual traffic (not confirmed attack)
+        - 🟢 `NO_ALERT` — no criteria met
+
+        Go to **🔍 Analyse Traffic** to load a dataset and run detection.
+        """
+    )
+
+    if not st.session_state.get("analysis_done"):
+        st.info(
+            "📂 No analysis has been run yet.  "
+            "Upload or select a CSV file in **🔍 Analyse Traffic**, or inspect/retrain models in **🗂️ Dataset & Training**.",
+            icon="ℹ️",
+        )
+    else:
+        summary = st.session_state.get("summary", {})
+        st.success(f"Last analysis: {summary.get('timestamp', '—')}")
+        st.json(summary)
+
+
+# ---------------------------------------------------------------------------
+# Page 1b — Dataset & Training
+# ---------------------------------------------------------------------------
+
+elif page == "🗂️ Dataset & Training":
+    st.title("🗂️ Dataset Explorer, Model Training & Evaluation")
+    st.caption(
+        "Run dataset inspection, model training, threshold calibration, and 3-way evaluation "
+        "directly from the web interface."
+    )
+
+    config = copy.deepcopy(st.session_state.get("config") or {})
+    cfg_paths = config.get("paths", {})
+    raw_dir = Path(cfg_paths.get("raw_data_dir", "data/raw/CIC-IDS2017"))
+    eval_dir = Path(cfg_paths.get("evaluation_dir", "reports/evaluation"))
+
+    tab_ds, tab_train, tab_eval = st.tabs([
+        "1. Dataset Explorer", "2. Train Models", "3. Full 3-Way Evaluation"
+    ])
+
+    with tab_ds:
+        st.subheader("Raw CIC-IDS2017 Files")
+        raw_files = sorted(raw_dir.glob("*.csv")) if raw_dir.exists() else []
+        if raw_files:
+            file_rows = [
+                {
+                    "File": f.name,
+                    "Size (MB)": round(f.stat().st_size / (1024 * 1024), 2),
+                }
+                for f in raw_files
+            ]
+            st.dataframe(pd.DataFrame(file_rows), width="stretch")
+        else:
+            st.warning(
+                f"No CIC-IDS2017 CSV files found in `{raw_dir}`. "
+                "Place CSVs there (see `data/README.md`) or fetch the 3 core public CSVs below."
+            )
+            if st.button("⬇️ Download Core CIC-IDS2017 CSVs (~330 MB)", key="btn_dl_cic"):
+                from scripts.download_cicids2017 import download_files, DEFAULT_FILES
+                with st.spinner("Downloading CIC-IDS2017 CSV files from Hugging Face mirror…"):
+                    download_files(DEFAULT_FILES, raw_dir)
+                st.success("Download complete. Refresh or click Inspect & Validate below.")
+                st.rerun()
+
+        row_cap = st.number_input(
+            "Max rows per file during inspection (0 = full file)",
+            min_value=0,
+            max_value=1_000_000,
+            value=0,
+            step=50_000,
+        )
+        if st.button("🔎 Inspect & Validate Dataset", disabled=not raw_files, type="primary"):
+            from nids.explore_dataset import inspect_raw_datasets, write_dataset_summary_reports
+            with st.spinner("Inspecting CSV schemas, labels, duplicates, and Inf/NaN values…"):
+                summary = inspect_raw_datasets(
+                    config,
+                    max_rows_per_file=int(row_cap) if row_cap > 0 else None,
+                )
+                write_dataset_summary_reports(summary, eval_dir)
+            st.success("Dataset exploration summary saved to `reports/evaluation/dataset_summary.json` & `.md`.")
+
+        ds_summary_path = eval_dir / "dataset_summary.json"
+        if ds_summary_path.exists():
+            with ds_summary_path.open(encoding="utf-8") as fh:
+                ds_sum = json.load(fh)
+            st.divider()
+            st.subheader("Latest Dataset Summary")
+            st.caption(
+                f"Generated: {ds_sum.get('generated_at', '—')} | "
+                f"Schema consistent: {ds_sum.get('schema_consistent_across_files')} "
+                f"({ds_sum.get('n_common_columns')} common columns)"
+            )
+            per_file = [
+                {
+                    "File": f["file_name"],
+                    "Size": f["file_size_human"],
+                    "Raw Rows": f["n_rows_raw"],
+                    "After Dedup": f["n_rows_after_dedup"],
+                    "Duplicates": f["duplicates_removed"],
+                    "Missing": f["n_missing_values"],
+                    "Inf": f["n_infinite_values"],
+                    "Constant Cols": len(f["constant_columns"]),
+                    "Status": "PASS" if f["validation_passed"] else "FAIL",
+                }
+                for f in ds_sum.get("files", [])
+            ]
+            if per_file:
+                st.dataframe(pd.DataFrame(per_file), width="stretch")
+
+            with st.expander("Observed Label Mappings & Schema Notes"):
+                st.json(ds_sum.get("observed_label_mapping", {}))
+                schema_doc = _ROOT / "docs" / "DATASET_SCHEMA.md"
+                if schema_doc.exists():
+                    st.markdown(schema_doc.read_text(encoding="utf-8"))
+
+    with tab_train:
+        st.subheader("Configure & Train Models")
+        st.caption(
+            "All preprocessing (imputation, variance filtering, scaling) is fitted strictly on training data. "
+            "Decision thresholds are calibrated on the validation split, never the test split."
+        )
+
+        raw_files = sorted(raw_dir.glob("*.csv")) if raw_dir.exists() else []
+        if not raw_files:
+            st.info("Add CIC-IDS2017 CSVs in the **Dataset Explorer** tab first to train models.")
+        else:
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                cfg_max_rows = st.number_input(
+                    "Training dataset max_rows",
+                    min_value=10_000,
+                    max_value=1_000_000,
+                    value=int(config.get("dataset", {}).get("max_rows") or 200_000),
+                    step=50_000,
+                )
+                cfg_seed = st.number_input(
+                    "Random seed",
+                    min_value=0,
+                    max_value=99999,
+                    value=int(config.get("dataset", {}).get("random_seed", 42)),
+                )
+            with c2:
+                rf_estimators = st.slider(
+                    "Random Forest n_estimators",
+                    min_value=50,
+                    max_value=400,
+                    value=int(config.get("supervised", {}).get("n_estimators", 200)),
+                    step=50,
+                )
+                rf_depth = st.slider(
+                    "Random Forest max_depth",
+                    min_value=5,
+                    max_value=50,
+                    value=int(config.get("supervised", {}).get("max_depth") or 25),
+                    step=5,
+                )
+            with c3:
+                if_estimators = st.slider(
+                    "Isolation Forest n_estimators",
+                    min_value=50,
+                    max_value=300,
+                    value=int(config.get("anomaly", {}).get("n_estimators", 150)),
+                    step=25,
+                )
+                if_target_fpr = st.slider(
+                    "Anomaly validation target FPR",
+                    min_value=0.01,
+                    max_value=0.20,
+                    value=float(config.get("anomaly", {}).get("target_fpr", 0.05)),
+                    step=0.01,
+                )
+
+            run_cfg = copy.deepcopy(config)
+            run_cfg.setdefault("dataset", {})["max_rows"] = int(cfg_max_rows)
+            run_cfg["dataset"]["random_seed"] = int(cfg_seed)
+            run_cfg.setdefault("supervised", {})["n_estimators"] = int(rf_estimators)
+            run_cfg["supervised"]["max_depth"] = int(rf_depth)
+            run_cfg.setdefault("anomaly", {})["n_estimators"] = int(if_estimators)
+            run_cfg["anomaly"]["target_fpr"] = float(if_target_fpr)
+
+            b1, b2 = st.columns(2)
+            with b1:
+                if st.button("🚀 Train Supervised Classifier (LR + RF)", type="primary"):
+                    from nids.train_supervised import train_supervised
+                    pbar = st.progress(0.0, text="Starting supervised training…")
+                    status = st.empty()
+
+                    def _sup_cb(msg: str, pct: float) -> None:
+                        pbar.progress(min(max(pct, 0.0), 1.0), text=msg)
+                        status.caption(msg)
+
+                    try:
+                        m = train_supervised(run_cfg, progress_callback=_sup_cb)
+                        st.session_state["models_loaded"] = False
+                        st.success(
+                            f"Supervised training finished! Test Accuracy={m['classification_report']['accuracy']:.4f}, "
+                            f"DDoS F1={m['classification_report']['DDOS_ATTACK']['f1-score']:.4f}, "
+                            f"Benign FPR={m['false_positive_rate']:.5f}"
+                        )
+                    except Exception as exc:
+                        st.error(f"Training failed: {exc}")
+
+            with b2:
+                if st.button("🌲 Train Anomaly Detector (Isolation Forest)", type="primary"):
+                    from nids.train_anomaly import train_anomaly
+                    pbar = st.progress(0.0, text="Starting anomaly training…")
+                    status = st.empty()
+
+                    def _an_cb(msg: str, pct: float) -> None:
+                        pbar.progress(min(max(pct, 0.0), 1.0), text=msg)
+                        status.caption(msg)
+
+                    try:
+                        m = train_anomaly(run_cfg, progress_callback=_an_cb)
+                        st.session_state["models_loaded"] = False
+                        st.success(
+                            f"Anomaly training finished! Threshold={m['threshold_used']:.5f}, "
+                            f"Benign FPR={m['false_positive_rate_benign']:.4f}, "
+                            f"DDoS TPR={m['true_positive_rate_attack']:.4f}"
+                        )
+                    except Exception as exc:
+                        st.error(f"Training failed: {exc}")
+
+    with tab_eval:
+        st.subheader("Full 3-Way Evaluation & Chart Generation")
+        st.caption(
+            "Compares Supervised (RF), Anomaly (IF), and Hybrid on the held-out chronological DDoS split "
+            "and on the withheld PortScan unseen-attack capture, regenerating figures and `EVALUATION_REPORT.md`."
+        )
+        raw_files = sorted(raw_dir.glob("*.csv")) if raw_dir.exists() else []
+        if st.button("📊 Run Full 3-Way Evaluation", disabled=not raw_files, type="primary"):
+            from nids.evaluate_all import run_full_evaluation
+            with st.spinner("Running 3-way evaluation across test split and held-out PortScan capture…"):
+                res = run_full_evaluation(config)
+            st.success(
+                f"Evaluation complete ({res['known_ddos_test']['supervised']['n_test']:,} test flows, "
+                f"{len(res['saved_figures'])} figures saved). View results in **📈 Model Evaluation**."
+            )
+
+
+# ---------------------------------------------------------------------------
+# Page 2 — Analyse Traffic
+# ---------------------------------------------------------------------------
+
+elif page == "🔍 Analyse Traffic":
+    st.title("🔍 Analyse Traffic")
+    st.markdown(
+        "Upload a CIC-IDS2017 CSV file (or any supported CSV with the same schema) "
+        "to run DDoS detection and anomaly analysis."
+    )
+
+    config = st.session_state.get("config") or {}
+    max_upload_mb = config.get("dashboard", {}).get("upload_limit_mb", 500)
+    max_rows = config.get("dashboard", {}).get("max_analysis_rows", 100_000)
+
+    # ── Upload ───────────────────────────────────────────────────────────
+    uploaded_file = st.file_uploader(
+        f"Upload CSV file (max {max_upload_mb} MB)",
+        type=["csv"],
+        help="Place CIC-IDS2017 CSV files in data/raw/CIC-IDS2017/ or upload directly.",
+    )
+
+    # Also allow loading from the configured raw directory
+    st.caption("Or load from the configured data directory:")
+    cfg_paths = config.get("paths", {})
+    raw_dir = Path(cfg_paths.get("raw_data_dir", "data/raw/CIC-IDS2017"))
+    available_csvs = sorted(raw_dir.glob("*.csv")) if raw_dir.exists() else []
+
+    selected_local = None
+    sample_csv = Path(cfg_paths.get("sample_data_dir", "data/samples")) / "synthetic_sample.csv"
+    local_options = ["— None —"] + [f.name for f in available_csvs]
+    if sample_csv.exists():
+        local_options.append("[SYNTHETIC TEST FIXTURE] synthetic_sample.csv")
+
+    selected_name = st.selectbox(
+        "Select local file",
+        local_options,
+    )
+    if selected_name == "[SYNTHETIC TEST FIXTURE] synthetic_sample.csv":
+        selected_local = sample_csv
+        st.info("⚠️ Selected file is a **synthetic software-test fixture**, not real benchmark traffic.")
+    elif selected_name != "— None —":
+        selected_local = raw_dir / selected_name
+
+    if not available_csvs:
+        st.caption(
+            f"No CIC-IDS2017 CSV files found in `{raw_dir}`. Upload any CIC-IDS2017 CSV above, "
+            "use the synthetic fixture for a quick UI test, or fetch datasets in **🗂️ Dataset & Training**."
+        )
+
+    # Ensure models are loaded so we can show calibrated default thresholds
+    if not st.session_state.get("models_loaded"):
+        sup_init, an_init = _load_models(config)
+        st.session_state["supervised_artefact"] = sup_init
+        st.session_state["anomaly_artefact"] = an_init
+        st.session_state["models_loaded"] = True
+
+    sup_art_cur = st.session_state.get("supervised_artefact")
+    an_art_cur = st.session_state.get("anomaly_artefact")
+    default_sup_thr = float(
+        (sup_art_cur or {}).get("decision_threshold")
+        or config.get("hybrid", {}).get("attack_probability_threshold", 0.60)
+    )
+    default_an_thr = float(
+        (an_art_cur or {}).get("score_threshold")
+        or config.get("anomaly", {}).get("score_threshold", -0.10)
+    )
+
+    with st.expander("⚙️ Analysis & Hybrid Policy Thresholds", expanded=False):
+        use_anomaly_ui = st.checkbox(
+            "Enable Isolation Forest anomaly signal (Hybrid mode)",
+            value=bool(config.get("hybrid", {}).get("use_anomaly_detector", True)),
+        )
+        sup_thr_ui = st.slider(
+            "Supervised attack probability threshold",
+            min_value=0.10,
+            max_value=0.99,
+            value=min(max(default_sup_thr, 0.10), 0.99),
+            step=0.01,
+        )
+        an_thr_ui = st.slider(
+            "Anomaly score threshold (scores below this are flagged)",
+            min_value=-0.30,
+            max_value=0.20,
+            value=min(max(default_an_thr, -0.30), 0.20),
+            step=0.005,
+            format="%.3f",
+        )
+
+    analysis_row_limit = st.slider(
+        "Max rows to analyse (keeps memory usage laptop-friendly)",
+        min_value=1_000,
+        max_value=int(max_rows),
+        value=min(50_000, int(max_rows)),
+        step=5_000,
+    )
+
+    if st.button("▶ Run Analysis", type="primary", disabled=not (uploaded_file or selected_local)):
+        from nids.data_loader import load_uploaded_file, load_dataset
+        from nids.validation import validate_dataset, DataValidationError
+        from nids.preprocessing import build_feature_matrix, clean_dataframe
+        from nids.feature_selection import get_safe_feature_columns
+        from nids.predict import run_inference
+        from nids.hybrid_detector import build_hybrid_detector
+        from nids.reporting import build_analysis_summary, format_summary_text
+
+        progress_bar = st.progress(0, text="Starting …")
+        status_text = st.empty()
+
+        def _prog(msg: str, pct: float) -> None:
+            progress_bar.progress(pct, text=msg)
+            status_text.markdown(f"*{msg}*")
+
+        try:
+            # 1. Load (enforce upload size limit before reading into memory)
+            _prog("Loading dataset …", 0.05)
+            if uploaded_file:
+                max_bytes = int(max_upload_mb) * 1024 * 1024
+                if getattr(uploaded_file, "size", 0) > max_bytes:
+                    st.error(
+                        f"Uploaded file exceeds the configured {max_upload_mb} MB limit."
+                    )
+                    st.stop()
+                raw_df = load_uploaded_file(uploaded_file, max_rows=analysis_row_limit)
+                loaded_files = [uploaded_file.name]
+            else:
+                raw_df, loaded_files = load_dataset(
+                    data_dir=selected_local.parent,
+                    max_rows=analysis_row_limit,
+                    file_filter=selected_local.name,
+                )
+
+            # 2. Validate
+            _prog("Validating dataset …", 0.15)
+            cfg_feat = config.get("features", {})
+            report = validate_dataset(raw_df, exclude_columns=cfg_feat.get("exclude_always", []))
+            if report.has_errors:
+                st.error("Dataset validation failed:\n" + "\n".join(report.errors))
+                for w in report.warnings:
+                    st.warning(w)
+                st.stop()
+
+            for w in report.warnings:
+                st.warning(f"⚠ {w}")
+
+            label_col = report.detected_label_column
+            raw_df, _ = clean_dataframe(
+                raw_df,
+                label_col=label_col,
+                extra_exclude=cfg_feat.get("exclude_always", []),
+                drop_duplicates=False,
+            )
+            st.session_state["raw_df"] = raw_df
+
+            # 3. Load models
+            _prog("Loading trained models …", 0.30)
+            if not st.session_state.get("models_loaded"):
+                sup, an = _load_models(config)
+                st.session_state["supervised_artefact"] = sup
+                st.session_state["anomaly_artefact"] = an
+                st.session_state["models_loaded"] = True
+
+            sup_art = st.session_state.get("supervised_artefact")
+            an_art = st.session_state.get("anomaly_artefact")
+
+            if sup_art is None and an_art is None:
+                st.warning(
+                    "⚠ No trained models found in `models/`.  "
+                    "Train the models first (see README.md § Training the models)."
+                )
+                st.stop()
+
+            # 4. Build feature matrix
+            _prog("Preparing features …", 0.45)
+            feature_cols = get_safe_feature_columns(
+                raw_df, label_col=label_col,
+                extra_exclude=cfg_feat.get("exclude_always", []),
+            )
+            X, _ = build_feature_matrix(
+                raw_df, label_col=label_col,
+                extra_exclude=cfg_feat.get("exclude_always", []),
+            )
+            X = X[[c for c in feature_cols if c in X.columns]]
+
+            # 5. Run inference
+            _prog("Running model inference …", 0.60)
+            with Timer("Inference") as t:
+                inference_df = run_inference(sup_art, an_art, X)
+
+            # 6. Apply hybrid decision (using UI/calibrated thresholds)
+            _prog("Applying hybrid decision layer …", 0.80)
+            from nids.hybrid_detector import HybridDetector
+            hybrid = HybridDetector(
+                attack_prob_threshold=float(sup_thr_ui),
+                use_anomaly=bool(use_anomaly_ui),
+                anomaly_score_threshold=float(an_thr_ui),
+            )
+            hybrid_results = hybrid.decide_batch(
+                supervised_predictions=inference_df["supervised_prediction"],
+                supervised_probabilities=inference_df["supervised_probability"],
+                anomaly_scores=inference_df["anomaly_score"],
+            )
+
+            # 7. Assemble full results
+            results_df = raw_df.copy().reset_index(drop=True)
+            for col in hybrid_results.columns:
+                results_df[col] = hybrid_results[col].values
+
+            st.session_state["results_df"] = results_df
+            st.session_state["analysis_done"] = True
+
+            summary = build_analysis_summary(results_df, loaded_files, t.elapsed, config)
+            st.session_state["summary"] = summary
+
+            _prog("Done!", 1.0)
+            st.success(format_summary_text(summary))
+
+        except DataValidationError as exc:
+            st.error(f"❌ Validation error: {exc}")
+        except Exception as exc:
+            st.error(f"❌ Unexpected error: {exc}")
+            with st.expander("Traceback"):
+                st.code(traceback.format_exc())
+
+
+# ---------------------------------------------------------------------------
+# Page 3 — Alerts
+# ---------------------------------------------------------------------------
+
+elif page == "🚨 Alerts":
+    st.title("🚨 Alerts")
+
+    results_df = st.session_state.get("results_df")
+    if results_df is None:
+        st.info("No analysis results yet.  Run analysis in the **Analyse Traffic** page.", icon="ℹ️")
+        st.stop()
+
+    # Filters & search
+    col_f1, col_f2, col_f3, col_f4 = st.columns([2, 2, 1, 1])
+    with col_f1:
+        status_filter = st.multiselect(
+            "Filter by alert status",
+            options=["LIKELY_KNOWN_ATTACK", "ANOMALOUS_REVIEW", "NO_ALERT"],
+            default=["LIKELY_KNOWN_ATTACK", "ANOMALOUS_REVIEW"],
+        )
+    with col_f2:
+        search_query = st.text_input(
+            "Search alerts (prediction, reason, label, or file)",
+            value="",
+            placeholder="e.g. DDOS, threshold, PortScan…",
+        ).strip()
+    with col_f3:
+        min_conf = st.slider("Min confidence", 0.0, 1.0, 0.0, 0.05)
+    with col_f4:
+        max_rows_display = st.number_input(
+            "Max rows to display", min_value=10, max_value=10_000, value=500, step=100
+        )
+
+    filtered = results_df[results_df["alert_status"].isin(status_filter)]
+    if min_conf > 0 and "supervised_probability" in filtered.columns:
+        filtered = filtered[filtered["supervised_probability"].fillna(0) >= min_conf]
+    if search_query:
+        search_cols = [
+            c for c in ["source_file", "supervised_prediction", "alert_reason", "Label"]
+            if c in filtered.columns
+        ]
+        if search_cols:
+            mask = pd.Series(False, index=filtered.index)
+            for c in search_cols:
+                mask = mask | filtered[c].astype(str).str.contains(search_query, case=False, na=False)
+            filtered = filtered[mask]
+
+    st.caption(f"Showing {min(len(filtered), max_rows_display):,} of {len(filtered):,} matching flows")
+
+    display_cols = [
+        c for c in [
+            "source_file", "Label", "alert_status", "supervised_prediction",
+            "supervised_probability", "anomaly_score", "anomaly_flag",
+            "alert_reason",
+        ]
+        if c in filtered.columns
+    ]
+
+    display_df = filtered[display_cols].head(max_rows_display).reset_index(drop=True)
+
+    if display_df.empty:
+        st.success("✅ No alerts matching the current filter.")
+    else:
+        st.dataframe(
+            display_df,
+            width="stretch",
+            column_config={
+                "supervised_probability": st.column_config.ProgressColumn(
+                    "Confidence", min_value=0, max_value=1,
+                ),
+                "anomaly_score": st.column_config.NumberColumn(
+                    "Anomaly Score", format="%.4f"
+                ),
+                "anomaly_flag": st.column_config.CheckboxColumn("Flagged"),
+            },
+        )
+
+        # Row selection for Flow Details
+        selected_idx = st.number_input(
+            "Select row index to inspect in Flow Details",
+            min_value=0,
+            max_value=max(0, len(display_df) - 1),
+            value=0,
+        )
+        if st.button("🔎 Inspect this flow"):
+            # Map display index back to results_df index
+            actual_idx = filtered.index[selected_idx] if selected_idx < len(filtered) else 0
+            st.session_state["selected_flow_idx"] = actual_idx
+            st.info("Switch to **📋 Flow Details** to see the full record.")
+
+
+# ---------------------------------------------------------------------------
+# Page 4 — Flow Details
+# ---------------------------------------------------------------------------
+
+elif page == "📋 Flow Details":
+    st.title("📋 Flow Details")
+
+    results_df = st.session_state.get("results_df")
+    if results_df is None:
+        st.info("No analysis results yet.", icon="ℹ️")
+        st.stop()
+
+    default_idx = min(int(st.session_state.get("selected_flow_idx") or 0), max(0, len(results_df) - 1))
+    idx = int(st.number_input("Row index", min_value=0, max_value=max(0, len(results_df) - 1), value=default_idx))
+
+    row = results_df.iloc[idx]
+
+    alert_status = row.get("alert_status", "—")
+    st.markdown(
+        f"### {_status_badge(alert_status)}",
+        unsafe_allow_html=True,
+    )
+    st.markdown(f"**Alert reason:** {row.get('alert_reason', '—')}")
+    st.divider()
+
+    sup_prob = row.get("supervised_probability")
+    anom_score = row.get("anomaly_score")
+    col1, col2, col3 = st.columns(3)
+    col1.metric("Supervised Prediction", row.get("supervised_prediction") or "—")
+    col2.metric(
+        "Confidence",
+        f"{sup_prob:.2%}" if pd.notna(sup_prob) else "—",
+    )
+    col3.metric(
+        "Anomaly Score",
+        f"{anom_score:.4f}" if pd.notna(anom_score) else "—",
+    )
+
+    st.divider()
+    sup_art = st.session_state.get("supervised_artefact")
+    if sup_art and sup_art.get("metrics", {}).get("top_feature_importances"):
+        st.subheader("Key Model Features for This Flow")
+        top_feats = sup_art["metrics"]["top_feature_importances"][:10]
+        feat_rows = []
+        for item in top_feats:
+            fname = item["feature"]
+            if fname in row.index:
+                feat_rows.append({
+                    "Feature": fname,
+                    "Flow Value": row[fname],
+                    "RF Global Importance": round(item["importance"], 4),
+                    "Dataset Median": results_df[fname].median() if pd.api.types.is_numeric_dtype(results_df[fname]) else None,
+                })
+        if feat_rows:
+            st.dataframe(pd.DataFrame(feat_rows), width="stretch")
+
+    st.subheader("All Available Fields")
+    display_row = row.drop(
+        labels=["alert_status", "alert_reason", "supervised_prediction",
+                "supervised_probability", "anomaly_score", "anomaly_flag"],
+        errors="ignore",
+    )
+    fields_df = (
+        display_row.astype(str)
+        .to_frame(name="Value")
+        .reset_index()
+        .rename(columns={"index": "Field"})
+    )
+    st.dataframe(fields_df, width="stretch")
+
+    st.caption(
+        "ℹ️ Anomaly scores from Isolation Forest: more negative = more unusual.  "
+        "A flagged flow is *suspicious*, not a confirmed attack."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Page 5 — Visual Analytics
+# ---------------------------------------------------------------------------
+
+elif page == "📊 Visual Analytics":
+    st.title("📊 Visual Analytics")
+
+    results_df = st.session_state.get("results_df")
+    if results_df is None:
+        st.info("Run analysis first to see charts.", icon="ℹ️")
+        st.stop()
+
+    from nids.evaluation import (
+        plot_alert_distribution,
+        plot_anomaly_score_distribution,
+        plot_time_trend,
+    )
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.plotly_chart(plot_alert_distribution(results_df), width="stretch")
+
+    with col2:
+        if "anomaly_score" in results_df.columns and results_df["anomaly_score"].notna().any():
+            scores = results_df["anomaly_score"].dropna().values
+            labels_arr = None
+            if "Label" in results_df.columns:
+                valid_score_df = results_df[results_df["anomaly_score"].notna()]
+                labels_arr = (valid_score_df["Label"].astype(str).str.upper() != "BENIGN").astype(int).values
+            an_art = st.session_state.get("anomaly_artefact")
+            threshold = an_art.get("score_threshold") if an_art else None
+            st.plotly_chart(
+                plot_anomaly_score_distribution(scores, labels=labels_arr, threshold=threshold),
+                width="stretch",
+            )
+        else:
+            st.info("Anomaly scores not available.")
+
+    # Predicted / ground-truth class distribution
+    if "supervised_prediction" in results_df.columns:
+        pred_counts = results_df["supervised_prediction"].value_counts().reset_index()
+        pred_counts.columns = ["Predicted Class", "Flows"]
+        fig_pred = go.Figure(go.Bar(
+            x=pred_counts["Predicted Class"],
+            y=pred_counts["Flows"],
+            text=pred_counts["Flows"],
+            textposition="outside",
+        ))
+        fig_pred.update_layout(
+            title="Supervised Classifier Predictions",
+            xaxis_title="Class",
+            yaxis_title="Number of Flows",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            font_color="white",
+        )
+        st.plotly_chart(fig_pred, width="stretch")
+
+    # Time trend
+    st.divider()
+    time_fig = plot_time_trend(results_df)
+    if time_fig:
+        st.plotly_chart(time_fig, width="stretch")
+    else:
+        st.info(
+            "ℹ️ Time-based trend chart is not available because "
+            "the dataset does not contain parseable timestamps, or timestamps "
+            "were excluded from analysis.",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Page 6 — Model Evaluation
+# ---------------------------------------------------------------------------
+
+elif page == "📈 Model Evaluation":
+    st.title("📈 Model Evaluation")
+    st.caption(
+        "Metrics shown here are computed on the **held-out test set only** "
+        "and reflect performance on the CIC-IDS2017 benchmark.  "
+        "They do not predict performance on real-world traffic."
+    )
+
+    import json
+    cfg_paths = (st.session_state.get("config") or {}).get("paths", {})
+    eval_dir = Path(cfg_paths.get("evaluation_dir", "reports/evaluation"))
+
+    sup_metrics = None
+    an_metrics = None
+    hybrid_comp = None
+
+    sup_metrics_path = eval_dir / "supervised_metrics.json"
+    an_metrics_path = eval_dir / "anomaly_metrics.json"
+    hybrid_comp_path = eval_dir / "hybrid_comparison.json"
+
+    if sup_metrics_path.exists():
+        with sup_metrics_path.open(encoding="utf-8") as fh:
+            sup_metrics = json.load(fh)
+
+    if an_metrics_path.exists():
+        with an_metrics_path.open(encoding="utf-8") as fh:
+            an_metrics = json.load(fh)
+
+    if hybrid_comp_path.exists():
+        with hybrid_comp_path.open(encoding="utf-8") as fh:
+            hybrid_comp = json.load(fh)
+
+    if sup_metrics is None and an_metrics is None:
+        st.warning(
+            "No evaluation metrics found in `reports/evaluation/`.  "
+            "Train the models first to generate metrics."
+        )
+        st.stop()
+
+    from nids.evaluation import build_comparison_table
+
+    tab_sup, tab_an, tab_comp, tab_rep = st.tabs([
+        "Supervised Model", "Anomaly Detector", "Comparison & Unseen Attack", "Evaluation Report"
+    ])
+
+    with tab_sup:
+        if sup_metrics:
+            st.subheader("Random Forest Classifier — Test Metrics")
+            cr = sup_metrics.get("classification_report", {})
+            m_df = pd.DataFrame(cr).T
+            st.dataframe(m_df.style.format("{:.4f}", na_rep="—"), width="stretch")
+
+            col1, col2, col3, col4 = st.columns(4)
+            col1.metric("False Positive Rate", f"{sup_metrics.get('false_positive_rate', 0):.5f}")
+            col2.metric("ROC-AUC", f"{sup_metrics.get('roc_auc', 0):.5f}" if sup_metrics.get("roc_auc") else "—")
+            col3.metric("PR-AUC", f"{sup_metrics.get('pr_auc', 0):.5f}" if sup_metrics.get("pr_auc") else "—")
+            col4.metric("Test Flows", f"{sup_metrics.get('n_test', 0):,}")
+
+            cm = sup_metrics.get("confusion_matrix")
+            if cm:
+                fig_cm = go.Figure(go.Heatmap(
+                    z=cm, colorscale="Blues",
+                    text=[[str(v) for v in row] for row in cm],
+                    texttemplate="%{text}",
+                    x=["Pred: BENIGN", "Pred: DDOS_ATTACK"],
+                    y=["True: BENIGN", "True: DDOS_ATTACK"],
+                ))
+                fig_cm.update_layout(
+                    title="Random Forest Confusion Matrix (Held-Out Test Set)",
+                    paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="rgba(0,0,0,0)",
+                    font_color="white",
+                )
+                st.plotly_chart(fig_cm, width="stretch")
+
+            top_feats = sup_metrics.get("top_feature_importances")
+            if top_feats:
+                st.subheader("Top 15 Feature Importances (Random Forest)")
+                tf_df = pd.DataFrame(top_feats).iloc[::-1]
+                fig_fi = go.Figure(go.Bar(
+                    x=tf_df["importance"],
+                    y=tf_df["feature"],
+                    orientation="h",
+                ))
+                fig_fi.update_layout(
+                    title="Top Random Forest Features",
+                    xaxis_title="Mean Decrease in Impurity",
+                    paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="rgba(0,0,0,0)",
+                    font_color="white",
+                    height=420,
+                )
+                st.plotly_chart(fig_fi, width="stretch")
+
+            lr_base = sup_metrics.get("baseline_logistic_regression")
+            if lr_base:
+                st.subheader("Logistic Regression Baseline (Same Split)")
+                st.dataframe(
+                    pd.DataFrame(lr_base.get("classification_report", {})).T.style.format("{:.4f}", na_rep="—"),
+                    width="stretch",
+                )
+        else:
+            st.info("No supervised metrics available.")
+
+    with tab_an:
+        if an_metrics:
+            st.subheader("Isolation Forest Anomaly Detector — Test Metrics")
+            st.info(
+                "ℹ️ **Interpretation:** An 'anomaly' flag means the flow differs from "
+                "the benign traffic pattern seen during training.  "
+                "It is *not* a confirmed attack.",
+                icon="ℹ️",
+            )
+            cr = an_metrics.get("classification_report", {})
+            m_df = pd.DataFrame(cr).T
+            st.dataframe(m_df.style.format("{:.4f}", na_rep="—"), width="stretch")
+
+            col1, col2, col3, col4 = st.columns(4)
+            col1.metric("FPR (Benign)", f"{an_metrics.get('false_positive_rate_benign', 0):.4f}")
+            col2.metric("TPR (Known DDoS)", f"{an_metrics.get('true_positive_rate_attack', 0):.4f}")
+            col3.metric("ROC-AUC", f"{an_metrics.get('roc_auc', 0):.4f}" if an_metrics.get("roc_auc") else "—")
+            col4.metric("Threshold", f"{an_metrics.get('threshold_used', 0):.4f}")
+
+            unseen = an_metrics.get("unseen_attack_experiment")
+            if unseen:
+                st.divider()
+                st.subheader("Held-Out Unseen Attack Experiment (Withheld from Training)")
+                st.caption(unseen.get("scope_disclaimer", ""))
+                u1, u2, u3, u4 = st.columns(4)
+                u1.metric("Attack Category", ", ".join(unseen.get("unseen_attack_labels", [])))
+                u2.metric("TPR (Unseen Attack)", f"{unseen.get('true_positive_rate_attack', 0):.4f}")
+                u3.metric("FPR (Benign)", f"{unseen.get('false_positive_rate_benign', 0):.4f}")
+                u4.metric("ROC-AUC", f"{unseen.get('roc_auc', 0):.4f}" if unseen.get("roc_auc") else "—")
+        else:
+            st.info("No anomaly metrics available.")
+
+    with tab_comp:
+        st.subheader("Approach Comparison (Known DDoS Test Split)")
+        hybrid_test_metrics = (hybrid_comp or {}).get("known_ddos_test", {}).get("hybrid")
+        comp_table = build_comparison_table(sup_metrics, an_metrics, hybrid_test_metrics)
+        st.dataframe(comp_table, width="stretch")
+
+        if hybrid_comp and hybrid_comp.get("unseen_portscan_test"):
+            st.subheader("Held-Out Unseen Attack Comparison (PortScan Capture)")
+            unseen_data = hybrid_comp["unseen_portscan_test"]
+            unseen_summary = {}
+            for label, key in [
+                ("Supervised (RF)", "supervised"),
+                ("Anomaly (IF)", "anomaly"),
+                ("Hybrid", "hybrid"),
+            ]:
+                m = unseen_data.get(key) or {}
+                if m:
+                    unseen_summary[label] = {
+                        "Precision (Detected)": f"{m.get('precision_attack', 0):.4f}",
+                        "Recall (Unseen PortScan)": f"{m.get('recall_attack', 0):.4f}",
+                        "F1": f"{m.get('f1_attack', 0):.4f}",
+                        "FPR (Benign)": f"{m.get('false_positive_rate', 0):.5f}",
+                        "ROC-AUC": f"{m.get('roc_auc', 0):.4f}" if m.get("roc_auc") is not None else "—",
+                    }
+            if unseen_summary:
+                st.dataframe(pd.DataFrame(unseen_summary).T, width="stretch")
+        elif not hybrid_comp:
+            st.caption(
+                "Run `python -m nids.evaluate_all --config config/settings.yaml` "
+                "to generate the full 3-way comparison (`hybrid_comparison.json`)."
+            )
+
+        fig_dir = Path(cfg_paths.get("figures_dir", "reports/figures"))
+        pngs = sorted(fig_dir.glob("*.png")) if fig_dir.exists() else []
+        if pngs:
+            st.divider()
+            st.subheader("Saved Evaluation Charts")
+            for png in pngs:
+                st.image(str(png), caption=png.stem.replace("_", " ").title(), width="stretch")
+
+    with tab_rep:
+        report_md_path = eval_dir / "EVALUATION_REPORT.md"
+        if report_md_path.exists():
+            report_text = report_md_path.read_text(encoding="utf-8")
+            st.download_button(
+                "📥 Download EVALUATION_REPORT.md",
+                data=report_text.encode("utf-8"),
+                file_name="EVALUATION_REPORT.md",
+                mime="text/markdown",
+            )
+            st.markdown(report_text)
+        else:
+            st.info(
+                "No evaluation report found yet. Run **3. Full 3-Way Evaluation** "
+                "in **🗂️ Dataset & Training** to generate it."
+            )
+
+
+# ---------------------------------------------------------------------------
+# Page 7 — Export
+# ---------------------------------------------------------------------------
+
+elif page == "💾 Export":
+    st.title("💾 Export Results")
+
+    results_df = st.session_state.get("results_df")
+    if results_df is None:
+        st.info("No results to export.  Run analysis first.", icon="ℹ️")
+        st.stop()
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.subheader("Export all results")
+        csv_all = results_df.to_csv(index=False).encode("utf-8")
+        st.download_button(
+            label="📥 Download all results (CSV)",
+            data=csv_all,
+            file_name=f"nids_all_results_{pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            mime="text/csv",
+        )
+
+    with col2:
+        st.subheader("Export alerts only")
+        alerts_df = results_df[results_df["alert_status"] != "NO_ALERT"]
+        csv_alerts = alerts_df.to_csv(index=False).encode("utf-8")
+        st.download_button(
+            label=f"📥 Download alerts only ({len(alerts_df):,} rows, CSV)",
+            data=csv_alerts,
+            file_name=f"nids_alerts_{pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            mime="text/csv",
+        )
+
+    st.divider()
+    c_extra1, c_extra2 = st.columns(2)
+    with c_extra1:
+        summary = st.session_state.get("summary")
+        if summary:
+            st.subheader("Export analysis summary (JSON)")
+            st.download_button(
+                label="📥 Download summary (JSON)",
+                data=json.dumps(summary, indent=2, default=str).encode("utf-8"),
+                file_name=f"nids_summary_{pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')}.json",
+                mime="application/json",
+            )
+    with c_extra2:
+        eval_dir_exp = Path((st.session_state.get("config") or {}).get("paths", {}).get("evaluation_dir", "reports/evaluation"))
+        rep_path_exp = eval_dir_exp / "EVALUATION_REPORT.md"
+        if rep_path_exp.exists():
+            st.subheader("Export academic evaluation report")
+            st.download_button(
+                label="📥 Download EVALUATION_REPORT.md",
+                data=rep_path_exp.read_text(encoding="utf-8").encode("utf-8"),
+                file_name="EVALUATION_REPORT.md",
+                mime="text/markdown",
+            )
+
+    st.divider()
+    st.caption(
+        "⚠️ Exported files contain model-generated assessments only.  "
+        "They are not certified security incident reports."
+    )

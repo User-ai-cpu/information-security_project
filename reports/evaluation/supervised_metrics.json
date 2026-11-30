@@ -1,0 +1,175 @@
+{
+  "classification_report": {
+    "BENIGN": {
+      "precision": 0.9996568879739235,
+      "recall": 0.9999141999141999,
+      "f1-score": 0.9997855273881525,
+      "support": 23310.0
+    },
+    "DDOS_ATTACK": {
+      "precision": 0.9998765736855098,
+      "recall": 0.9995064774830351,
+      "f1-score": 0.9996914913309064,
+      "support": 16210.0
+    },
+    "accuracy": 0.999746963562753,
+    "macro avg": {
+      "precision": 0.9997667308297167,
+      "recall": 0.9997103386986175,
+      "f1-score": 0.9997385093595295,
+      "support": 39520.0
+    },
+    "weighted avg": {
+      "precision": 0.9997469969158469,
+      "recall": 0.999746963562753,
+      "f1-score": 0.9997469564243884,
+      "support": 39520.0
+    }
+  },
+  "confusion_matrix": [
+    [
+      23308,
+      2
+    ],
+    [
+      8,
+      16202
+    ]
+  ],
+  "false_positive_rate": 8.58000858000858e-05,
+  "roc_auc": 0.9999952521482441,
+  "pr_auc": 0.9999934196184539,
+  "n_test": 39520,
+  "n_attack_test": 16210,
+  "n_benign_test": 23310,
+  "model_type": "RandomForestClassifier",
+  "split_strategy": "chronological_block_per_source_file",
+  "random_seed": 42,
+  "decision_threshold": 0.6075799188784299,
+  "val_best_f1": 0.9996055226824457,
+  "n_features_used": 66,
+  "cleaning_stats": {
+    "rows_before": 200000,
+    "rows_after": 197603,
+    "duplicates_removed": 2397,
+    "columns_dropped": [
+      "Fwd Header Length.1"
+    ],
+    "malformed_coerced_to_nan": 0,
+    "inf_replaced_with_nan": 201
+  },
+  "loaded_files": [
+    "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv",
+    "Monday-WorkingHours.pcap_ISCX.csv"
+  ],
+  "train_size": 138323,
+  "val_size": 19760,
+  "test_size": 39520,
+  "inference_seconds_test": 0.1294,
+  "throughput_flows_per_sec": 305447.8,
+  "top_feature_importances": [
+    {
+      "feature": "Avg Fwd Segment Size",
+      "importance": 0.080826
+    },
+    {
+      "feature": "Fwd Packet Length Max",
+      "importance": 0.079857
+    },
+    {
+      "feature": "Fwd Packet Length Mean",
+      "importance": 0.07763
+    },
+    {
+      "feature": "Avg Bwd Segment Size",
+      "importance": 0.055894
+    },
+    {
+      "feature": "Bwd Packet Length Max",
+      "importance": 0.045395
+    },
+    {
+      "feature": "Average Packet Size",
+      "importance": 0.044668
+    },
+    {
+      "feature": "Subflow Fwd Bytes",
+      "importance": 0.041352
+    },
+    {
+      "feature": "act_data_pkt_fwd",
+      "importance": 0.041317
+    },
+    {
+      "feature": "Bwd Packet Length Std",
+      "importance": 0.03972
+    },
+    {
+      "feature": "Bwd Packet Length Mean",
+      "importance": 0.039053
+    },
+    {
+      "feature": "Total Length of Fwd Packets",
+      "importance": 0.038338
+    },
+    {
+      "feature": "Packet Length Std",
+      "importance": 0.033063
+    },
+    {
+      "feature": "Total Fwd Packets",
+      "importance": 0.028801
+    },
+    {
+      "feature": "Fwd IAT Std",
+      "importance": 0.028556
+    },
+    {
+      "feature": "Packet Length Variance",
+      "importance": 0.027961
+    }
+  ],
+  "baseline_logistic_regression": {
+    "decision_threshold": 0.45495310932674593,
+    "classification_report": {
+      "BENIGN": {
+        "precision": 0.9987546165077729,
+        "recall": 0.9977262977262977,
+        "f1-score": 0.9982401922911838,
+        "support": 23310.0
+      },
+      "DDOS_ATTACK": {
+        "precision": 0.996735247012443,
+        "recall": 0.9982109808760025,
+        "f1-score": 0.9974725681173715,
+        "support": 16210.0
+      },
+      "accuracy": 0.9979251012145749,
+      "macro avg": {
+        "precision": 0.9977449317601079,
+        "recall": 0.9979686393011501,
+        "f1-score": 0.9978563802042777,
+        "support": 39520.0
+      },
+      "weighted avg": {
+        "precision": 0.997926327552325,
+        "recall": 0.9979251012145749,
+        "f1-score": 0.9979253342988381,
+        "support": 39520.0
+      }
+    },
+    "confusion_matrix": [
+      [
+        23257,
+        53
+      ],
+      [
+        29,
+        16181
+      ]
+    ],
+    "false_positive_rate": 0.002273702273702274,
+    "roc_auc": 0.9995053513899905,
+    "pr_auc": 0.9989109173394337
+  }
+}

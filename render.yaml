@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: ai-nids
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: PYTHONPATH=src MPLCONFIGDIR=/tmp/matplotlib streamlit run app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.6"
+      - key: STREAMLIT_BROWSER_GATHER_USAGE_STATS
+        value: "false"

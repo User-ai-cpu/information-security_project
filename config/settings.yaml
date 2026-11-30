@@ -1,0 +1,98 @@
+# ============================================================================
+# AI-NIDS  —  settings.yaml
+# All configurable parameters for the AI-NIDS application.
+# Edit values here; do NOT hard-code paths or thresholds in source files.
+# ============================================================================
+
+# ── Paths ────────────────────────────────────────────────────────────────────
+paths:
+  raw_data_dir: "data/raw/CIC-IDS2017"      # Place extracted CIC-IDS2017 CSVs here
+  processed_data_dir: "data/processed"
+  sample_data_dir: "data/samples"
+  model_dir: "models"
+  reports_dir: "reports"
+  figures_dir: "reports/figures"
+  evaluation_dir: "reports/evaluation"
+
+# ── Dataset handling ─────────────────────────────────────────────────────────
+dataset:
+  # Maximum rows to load during development; set to null to load all rows.
+  # Recommended: 200000 for a laptop, null for a server with 16+ GB RAM.
+  max_rows: 200000
+
+  # Random seed for reproducibility
+  random_seed: 42
+
+  # Fraction of data to use for the test split (leakage-aware split preferred)
+  test_size: 0.20
+  val_size: 0.10   # fraction of training data used for validation
+
+  # Label column name (will be normalised automatically)
+  label_column: " Label"   # CIC-IDS2017 uses a leading space; loader trims it
+
+  # Positive (attack) label substring — case-insensitive match
+  # Initial MVP targets DDoS specifically so other attack categories (e.g. PortScan)
+  # can serve as held-out / unseen attack evaluations.
+  ddos_label_substrings:
+    - "ddos"
+
+  # Benign label value after normalisation
+  benign_label: "BENIGN"
+
+  # File substrings withheld completely from training for the unseen-attack experiment
+  unseen_attack_file_substrings:
+    - "portscan"
+
+# ── Feature selection ────────────────────────────────────────────────────────
+features:
+  # Fields that must NEVER be used as model features (identifiers / leakage)
+  exclude_always:
+    - "Flow ID"
+    - " Source IP"
+    - " Destination IP"
+    - " Source Port"
+    - " Destination Port"
+    - " Timestamp"
+    - "SimillarHTTP"      # label-derived field present in some CIC files
+    - " Label"
+    - "Label"
+
+  # Maximum number of features to keep (set to null to keep all safe non-constant features)
+  max_features: null
+
+# ── Supervised model (Random Forest) ─────────────────────────────────────────
+supervised:
+  model_filename: "supervised_pipeline.joblib"
+  n_estimators: 200
+  max_depth: 25
+  min_samples_leaf: 2
+  class_weight: "balanced"    # handles class imbalance without resampling test set
+  # Decision threshold tuned on validation set (overridden by threshold search)
+  decision_threshold: 0.50
+
+# ── Anomaly detector (Isolation Forest) ───────────────────────────────────────
+anomaly:
+  model_filename: "anomaly_pipeline.joblib"
+  n_estimators: 150
+  contamination: 0.01   # expected fraction of anomalies in TRAINING (benign) data
+  random_state: 42
+  # Target false-positive rate on benign validation flows used to pick score_threshold
+  target_fpr: 0.05
+  # Fallback alert threshold on the raw anomaly score (more negative = more anomalous).
+  score_threshold: -0.10
+
+# ── Hybrid decision layer ─────────────────────────────────────────────────────
+hybrid:
+  # Minimum supervised probability to trigger LIKELY_KNOWN_ATTACK
+  attack_probability_threshold: 0.60
+  # Whether to use the anomaly detector as a secondary signal
+  use_anomaly_detector: true
+
+# ── Dashboard ─────────────────────────────────────────────────────────────────
+dashboard:
+  # Maximum rows the dashboard will process in a single run to protect memory
+  max_analysis_rows: 100000
+  # Page title shown in the browser tab
+  page_title: "AI-NIDS  |  Network Intrusion Detection"
+  # Upload size limit for CSV files (megabytes)
+  upload_limit_mb: 500

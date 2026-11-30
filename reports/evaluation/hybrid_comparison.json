@@ -1,0 +1,349 @@
+{
+  "generated_at": "2026-11-30T22:43:39.229659",
+  "environment": {
+    "python_version": "3.14.5",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "scikit_learn_version": "1.9.1",
+    "pandas_version": "3.1.1",
+    "numpy_version": "2.5.5"
+  },
+  "experiment_config": {
+    "random_seed": 42,
+    "max_rows": 200000,
+    "split_strategy": "chronological_block_per_source_file",
+    "supervised_decision_threshold": 0.6075799188784299,
+    "anomaly_score_threshold": 0.03138223487951393,
+    "loaded_training_files": [
+      "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv",
+      "Monday-WorkingHours.pcap_ISCX.csv"
+    ]
+  },
+  "known_ddos_test": {
+    "supervised": {
+      "classification_report": {
+        "BENIGN": {
+          "precision": 0.9996568879739235,
+          "recall": 0.9999141999141999,
+          "f1-score": 0.9997855273881525,
+          "support": 23310.0
+        },
+        "DDOS_ATTACK": {
+          "precision": 0.9998765736855098,
+          "recall": 0.9995064774830351,
+          "f1-score": 0.9996914913309064,
+          "support": 16210.0
+        },
+        "accuracy": 0.999746963562753,
+        "macro avg": {
+          "precision": 0.9997667308297167,
+          "recall": 0.9997103386986175,
+          "f1-score": 0.9997385093595295,
+          "support": 39520.0
+        },
+        "weighted avg": {
+          "precision": 0.9997469969158469,
+          "recall": 0.999746963562753,
+          "f1-score": 0.9997469564243884,
+          "support": 39520.0
+        }
+      },
+      "confusion_matrix": [
+        [
+          23308,
+          2
+        ],
+        [
+          8,
+          16202
+        ]
+      ],
+      "false_positive_rate": 8.58000858000858e-05,
+      "true_positive_rate": 0.9995064774830351,
+      "precision_attack": 0.9998765736855098,
+      "recall_attack": 0.9995064774830351,
+      "f1_attack": 0.9996914913309064,
+      "accuracy": 0.999746963562753,
+      "roc_auc": 0.9999952521482441,
+      "pr_auc": 0.9999934196184539,
+      "n_test": 39520,
+      "n_attack_test": 16210,
+      "n_benign_test": 23310
+    },
+    "anomaly": {
+      "classification_report": {
+        "BENIGN": {
+          "precision": 0.616318534256781,
+          "recall": 0.9582153582153582,
+          "f1-score": 0.7501469328810599,
+          "support": 23310.0
+        },
+        "ANOMALOUS": {
+          "precision": 0.702958218969198,
+          "recall": 0.14219617520049352,
+          "f1-score": 0.2365436913130484,
+          "support": 16210.0
+        },
+        "accuracy": 0.6235070850202429,
+        "macro avg": {
+          "precision": 0.6596383766129894,
+          "recall": 0.5502057667079259,
+          "f1-score": 0.4933453120970542,
+          "support": 39520.0
+        },
+        "weighted avg": {
+          "precision": 0.6518557126269298,
+          "recall": 0.6235070850202429,
+          "f1-score": 0.5394812308107798,
+          "support": 39520.0
+        }
+      },
+      "confusion_matrix": [
+        [
+          22336,
+          974
+        ],
+        [
+          13905,
+          2305
+        ]
+      ],
+      "false_positive_rate": 0.041784641784641786,
+      "true_positive_rate": 0.14219617520049352,
+      "precision_attack": 0.702958218969198,
+      "recall_attack": 0.14219617520049352,
+      "f1_attack": 0.2365436913130484,
+      "accuracy": 0.6235070850202429,
+      "roc_auc": 0.7395229454359621,
+      "pr_auc": 0.6405081529093302,
+      "n_test": 39520,
+      "n_attack_test": 16210,
+      "n_benign_test": 23310
+    },
+    "hybrid": {
+      "classification_report": {
+        "BENIGN": {
+          "precision": 0.9996419299973145,
+          "recall": 0.9581295581295581,
+          "f1-score": 0.9784456321738368,
+          "support": 23310.0
+        },
+        "HYBRID_ALERT": {
+          "precision": 0.943183141227151,
+          "recall": 0.9995064774830351,
+          "f1-score": 0.9705283335330058,
+          "support": 16210.0
+        },
+        "accuracy": 0.9751012145748987,
+        "macro avg": {
+          "precision": 0.9714125356122327,
+          "recall": 0.9788180178062966,
+          "f1-score": 0.9744869828534213,
+          "support": 39520.0
+        },
+        "weighted avg": {
+          "precision": 0.9764841120326295,
+          "recall": 0.9751012145748987,
+          "f1-score": 0.9751981774428684,
+          "support": 39520.0
+        }
+      },
+      "confusion_matrix": [
+        [
+          22334,
+          976
+        ],
+        [
+          8,
+          16202
+        ]
+      ],
+      "false_positive_rate": 0.04187044187044187,
+      "true_positive_rate": 0.9995064774830351,
+      "precision_attack": 0.943183141227151,
+      "recall_attack": 0.9995064774830351,
+      "f1_attack": 0.9705283335330058,
+      "accuracy": 0.9751012145748987,
+      "roc_auc": null,
+      "pr_auc": null,
+      "n_test": 39520,
+      "n_attack_test": 16210,
+      "n_benign_test": 23310
+    },
+    "hybrid_alert_status_counts": {
+      "NO_ALERT": 22342,
+      "LIKELY_KNOWN_ATTACK": 16204,
+      "ANOMALOUS_REVIEW": 974
+    },
+    "combined_inference_seconds": 0.7909,
+    "combined_throughput_flows_per_sec": 49971.0
+  },
+  "unseen_portscan_test": {
+    "supervised": {
+      "classification_report": {
+        "BENIGN": {
+          "precision": 0.5541141352947845,
+          "recall": 0.999852277763258,
+          "f1-score": 0.7130556692342289,
+          "support": 88003.0
+        },
+        "DETECTED": {
+          "precision": 0.6060606060606061,
+          "recall": 0.0002823901502315599,
+          "f1-score": 0.0005645172671719097,
+          "support": 70824.0
+        },
+        "accuracy": 0.5541249283811946,
+        "macro avg": {
+          "precision": 0.5800873706776952,
+          "recall": 0.5000673339567447,
+          "f1-score": 0.3568100932507004,
+          "support": 158827.0
+        },
+        "weighted avg": {
+          "precision": 0.5772780611104112,
+          "recall": 0.5541249283811946,
+          "f1-score": 0.39534222412152864,
+          "support": 158827.0
+        }
+      },
+      "confusion_matrix": [
+        [
+          87990,
+          13
+        ],
+        [
+          70804,
+          20
+        ]
+      ],
+      "false_positive_rate": 0.00014772223674192926,
+      "true_positive_rate": 0.0002823901502315599,
+      "precision_attack": 0.6060606060606061,
+      "recall_attack": 0.0002823901502315599,
+      "f1_attack": 0.0005645172671719097,
+      "accuracy": 0.5541249283811946,
+      "roc_auc": 0.9924697268889636,
+      "pr_auc": 0.9815137968247845,
+      "n_test": 158827,
+      "n_attack_test": 70824,
+      "n_benign_test": 88003
+    },
+    "anomaly": {
+      "classification_report": {
+        "BENIGN": {
+          "precision": 0.5521378874130297,
+          "recall": 0.9919320932240946,
+          "f1-score": 0.7094021608838575,
+          "support": 88003.0
+        },
+        "DETECTED": {
+          "precision": 0.023383768913342505,
+          "recall": 0.00024003162769682595,
+          "f1-score": 0.00047518553199815515,
+          "support": 70824.0
+        },
+        "accuracy": 0.5497176172816964,
+        "macro avg": {
+          "precision": 0.2877608281631861,
+          "recall": 0.4960860624258957,
+          "f1-score": 0.3549386732079278,
+          "support": 158827.0
+        },
+        "weighted avg": {
+          "precision": 0.3163563031192897,
+          "recall": 0.5497176172816964,
+          "f1-score": 0.39327805035907215,
+          "support": 158827.0
+        }
+      },
+      "confusion_matrix": [
+        [
+          87293,
+          710
+        ],
+        [
+          70807,
+          17
+        ]
+      ],
+      "false_positive_rate": 0.008067906775905367,
+      "true_positive_rate": 0.00024003162769682595,
+      "precision_attack": 0.023383768913342505,
+      "recall_attack": 0.00024003162769682595,
+      "f1_attack": 0.00047518553199815515,
+      "accuracy": 0.5497176172816964,
+      "roc_auc": 0.6721616247951478,
+      "pr_auc": 0.5144398845346545,
+      "n_test": 158827,
+      "n_attack_test": 70824,
+      "n_benign_test": 88003
+    },
+    "hybrid": {
+      "classification_report": {
+        "BENIGN": {
+          "precision": 0.5521709148652154,
+          "recall": 0.9917843709873527,
+          "f1-score": 0.7093916365261917,
+          "support": 88003.0
+        },
+        "DETECTED": {
+          "precision": 0.04868421052631579,
+          "recall": 0.0005224217779283859,
+          "f1-score": 0.0010337505587840858,
+          "support": 70824.0
+        },
+        "accuracy": 0.5497616903926914,
+        "macro avg": {
+          "precision": 0.3004275626957656,
+          "recall": 0.49615339638264055,
+          "f1-score": 0.3552126935424879,
+          "support": 158827.0
+        },
+        "weighted avg": {
+          "precision": 0.3276565542835875,
+          "recall": 0.5497616903926914,
+          "f1-score": 0.3935212938529959,
+          "support": 158827.0
+        }
+      },
+      "confusion_matrix": [
+        [
+          87280,
+          723
+        ],
+        [
+          70787,
+          37
+        ]
+      ],
+      "false_positive_rate": 0.008215629012647297,
+      "true_positive_rate": 0.0005224217779283859,
+      "precision_attack": 0.04868421052631579,
+      "recall_attack": 0.0005224217779283859,
+      "f1_attack": 0.0010337505587840858,
+      "accuracy": 0.5497616903926914,
+      "roc_auc": null,
+      "pr_auc": null,
+      "n_test": 158827,
+      "n_attack_test": 70824,
+      "n_benign_test": 88003
+    },
+    "hybrid_alert_status_counts": {
+      "NO_ALERT": 158067,
+      "ANOMALOUS_REVIEW": 727,
+      "LIKELY_KNOWN_ATTACK": 33
+    },
+    "files": [
+      "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv"
+    ],
+    "elapsed_seconds": 3.4337,
+    "throughput_flows_per_sec": 46255.2
+  },
+  "saved_figures": [
+    "reports\\figures\\confusion_matrices.png",
+    "reports\\figures\\roc_pr_curves.png",
+    "reports\\figures\\approach_comparison.png",
+    "reports\\figures\\feature_importances.png",
+    "reports\\figures\\anomaly_score_distribution.png"
+  ]
+}

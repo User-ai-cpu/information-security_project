@@ -1,0 +1,135 @@
+{
+  "classification_report": {
+    "BENIGN": {
+      "precision": 0.616318534256781,
+      "recall": 0.9582153582153582,
+      "f1-score": 0.7501469328810599,
+      "support": 23310.0
+    },
+    "ANOMALOUS": {
+      "precision": 0.702958218969198,
+      "recall": 0.14219617520049352,
+      "f1-score": 0.2365436913130484,
+      "support": 16210.0
+    },
+    "accuracy": 0.6235070850202429,
+    "macro avg": {
+      "precision": 0.6596383766129894,
+      "recall": 0.5502057667079259,
+      "f1-score": 0.4933453120970542,
+      "support": 39520.0
+    },
+    "weighted avg": {
+      "precision": 0.6518557126269298,
+      "recall": 0.6235070850202429,
+      "f1-score": 0.5394812308107798,
+      "support": 39520.0
+    }
+  },
+  "confusion_matrix": [
+    [
+      22336,
+      974
+    ],
+    [
+      13905,
+      2305
+    ]
+  ],
+  "false_positive_rate_benign": 0.041784641784641786,
+  "true_positive_rate_attack": 0.14219617520049352,
+  "threshold_used": 0.03138223487951393,
+  "roc_auc": 0.7395229454359621,
+  "pr_auc": 0.6405081529093302,
+  "n_test": 39520,
+  "n_attack_test": 16210,
+  "n_benign_test": 23310,
+  "note": "Anomaly detection flags suspicious behaviour requiring human investigation.  Flagged flows are NOT confirmed attacks.",
+  "model_type": "IsolationForest",
+  "split_strategy": "chronological_block_per_source_file",
+  "random_seed": 42,
+  "target_fpr_validation": 0.05,
+  "train_benign_size": 100949,
+  "n_features_used": 66,
+  "cleaning_stats": {
+    "rows_before": 200000,
+    "rows_after": 197603,
+    "duplicates_removed": 2397,
+    "columns_dropped": [
+      "Fwd Header Length.1"
+    ],
+    "malformed_coerced_to_nan": 0,
+    "inf_replaced_with_nan": 201
+  },
+  "loaded_files": [
+    "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv",
+    "Monday-WorkingHours.pcap_ISCX.csv"
+  ],
+  "inference_seconds_test": 0.1226,
+  "throughput_flows_per_sec": 322411.7,
+  "unseen_attack_experiment": {
+    "classification_report": {
+      "BENIGN": {
+        "precision": 0.5521378874130297,
+        "recall": 0.9919320932240946,
+        "f1-score": 0.7094021608838575,
+        "support": 88003.0
+      },
+      "ANOMALOUS": {
+        "precision": 0.023383768913342505,
+        "recall": 0.00024003162769682595,
+        "f1-score": 0.00047518553199815515,
+        "support": 70824.0
+      },
+      "accuracy": 0.5497176172816964,
+      "macro avg": {
+        "precision": 0.2877608281631861,
+        "recall": 0.4960860624258957,
+        "f1-score": 0.3549386732079278,
+        "support": 158827.0
+      },
+      "weighted avg": {
+        "precision": 0.3163563031192897,
+        "recall": 0.5497176172816964,
+        "f1-score": 0.39327805035907215,
+        "support": 158827.0
+      }
+    },
+    "confusion_matrix": [
+      [
+        87293,
+        710
+      ],
+      [
+        70807,
+        17
+      ]
+    ],
+    "false_positive_rate_benign": 0.008067906775905367,
+    "true_positive_rate_attack": 0.00024003162769682595,
+    "threshold_used": 0.03138223487951393,
+    "roc_auc": 0.6721616247951478,
+    "pr_auc": 0.5144398845346545,
+    "n_test": 158827,
+    "n_attack_test": 70824,
+    "n_benign_test": 88003,
+    "note": "Anomaly detection flags suspicious behaviour requiring human investigation.  Flagged flows are NOT confirmed attacks.",
+    "files": [
+      "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv"
+    ],
+    "unseen_attack_labels": [
+      "PORTSCAN"
+    ],
+    "cleaning_stats": {
+      "rows_before": 200000,
+      "rows_after": 158827,
+      "duplicates_removed": 41173,
+      "columns_dropped": [
+        "Fwd Header Length.1"
+      ],
+      "malformed_coerced_to_nan": 0,
+      "inf_replaced_with_nan": 500
+    },
+    "scope_disclaimer": "Tests generalisation of the benign-trained Isolation Forest to the held-out attack category (['PORTSCAN']), NOT universal zero-day detection."
+  }
+}

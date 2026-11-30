@@ -1,0 +1,58 @@
+# ── Python ──────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+eggs/
+parts/
+var/
+sdist/
+wheels/
+*.pyc
+
+# ── Virtual environments ─────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+.env
+
+# ── Datasets (can be very large; never commit raw traffic data) ───────────────
+data/raw/
+data/processed/
+# samples are small enough to commit; keep this comment, review before committing
+# data/samples/
+
+# ── Saved models & reports (~5.1 MB total — kept tracked so HF Spaces works out of the box) ──
+# Uncomment below if you want a strictly source-only repository:
+# models/*.joblib
+# models/*.pkl
+# models/*.bin
+# reports/figures/*.png
+# reports/figures/*.pdf
+# reports/evaluation/*.csv
+# reports/evaluation/*.json
+
+# ── IDE and OS ───────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── Jupyter ──────────────────────────────────────────────────────────────────
+.ipynb_checkpoints/
+
+# ── Misc ─────────────────────────────────────────────────────────────────────
+*.log
+*.tmp
+.pytest_cache/
+.coverage
+htmlcov/

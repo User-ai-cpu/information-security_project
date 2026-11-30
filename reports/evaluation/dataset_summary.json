@@ -1,0 +1,246 @@
+{
+  "generated_at": "2026-11-30T21:52:25.821370",
+  "raw_data_dir": "data\\raw\\CIC-IDS2017",
+  "n_files": 3,
+  "schema_consistent_across_files": true,
+  "n_common_columns": 79,
+  "n_union_columns": 79,
+  "common_columns": [
+    "ACK Flag Count",
+    "Active Max",
+    "Active Mean",
+    "Active Min",
+    "Active Std",
+    "Average Packet Size",
+    "Avg Bwd Segment Size",
+    "Avg Fwd Segment Size",
+    "Bwd Avg Bulk Rate",
+    "Bwd Avg Bytes/Bulk",
+    "Bwd Avg Packets/Bulk",
+    "Bwd Header Length",
+    "Bwd IAT Max",
+    "Bwd IAT Mean",
+    "Bwd IAT Min",
+    "Bwd IAT Std",
+    "Bwd IAT Total",
+    "Bwd PSH Flags",
+    "Bwd Packet Length Max",
+    "Bwd Packet Length Mean",
+    "Bwd Packet Length Min",
+    "Bwd Packet Length Std",
+    "Bwd Packets/s",
+    "Bwd URG Flags",
+    "CWE Flag Count",
+    "Destination Port",
+    "Down/Up Ratio",
+    "ECE Flag Count",
+    "FIN Flag Count",
+    "Flow Bytes/s",
+    "Flow Duration",
+    "Flow IAT Max",
+    "Flow IAT Mean",
+    "Flow IAT Min",
+    "Flow IAT Std",
+    "Flow Packets/s",
+    "Fwd Avg Bulk Rate",
+    "Fwd Avg Bytes/Bulk",
+    "Fwd Avg Packets/Bulk",
+    "Fwd Header Length",
+    "Fwd Header Length.1",
+    "Fwd IAT Max",
+    "Fwd IAT Mean",
+    "Fwd IAT Min",
+    "Fwd IAT Std",
+    "Fwd IAT Total",
+    "Fwd PSH Flags",
+    "Fwd Packet Length Max",
+    "Fwd Packet Length Mean",
+    "Fwd Packet Length Min",
+    "Fwd Packet Length Std",
+    "Fwd Packets/s",
+    "Fwd URG Flags",
+    "Idle Max",
+    "Idle Mean",
+    "Idle Min",
+    "Idle Std",
+    "Init_Win_bytes_backward",
+    "Init_Win_bytes_forward",
+    "Label",
+    "Max Packet Length",
+    "Min Packet Length",
+    "PSH Flag Count",
+    "Packet Length Mean",
+    "Packet Length Std",
+    "Packet Length Variance",
+    "RST Flag Count",
+    "SYN Flag Count",
+    "Subflow Bwd Bytes",
+    "Subflow Bwd Packets",
+    "Subflow Fwd Bytes",
+    "Subflow Fwd Packets",
+    "Total Backward Packets",
+    "Total Fwd Packets",
+    "Total Length of Bwd Packets",
+    "Total Length of Fwd Packets",
+    "URG Flag Count",
+    "act_data_pkt_fwd",
+    "min_seg_size_forward"
+  ],
+  "observed_label_mapping": {
+    "BENIGN": "BENIGN",
+    "DDoS": "DDOS",
+    "PortScan": "PORTSCAN"
+  },
+  "files": [
+    {
+      "file_name": "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv",
+      "file_size_bytes": 77123859,
+      "file_size_human": "73.6 MB",
+      "validation_passed": true,
+      "errors": [],
+      "warnings": [
+        "64 infinite values found (Inf/-Inf).  These will be replaced with NaN then imputed."
+      ],
+      "n_rows_raw": 225745,
+      "n_columns_raw": 79,
+      "n_rows_after_dedup": 223112,
+      "duplicates_removed": 2633,
+      "columns_dropped_in_cleaning": [
+        "Fwd Header Length.1"
+      ],
+      "n_missing_values": 4,
+      "n_infinite_values": 64,
+      "n_malformed_numeric_values": 0,
+      "excluded_columns": [
+        "Destination Port",
+        "Label"
+      ],
+      "n_safe_features_before_var_filter": 76,
+      "constant_columns": [
+        "Bwd PSH Flags",
+        "Fwd URG Flags",
+        "Bwd URG Flags",
+        "CWE Flag Count",
+        "Fwd Avg Bytes/Bulk",
+        "Fwd Avg Packets/Bulk",
+        "Fwd Avg Bulk Rate",
+        "Bwd Avg Bytes/Bulk",
+        "Bwd Avg Packets/Bulk",
+        "Bwd Avg Bulk Rate"
+      ],
+      "label_distribution_raw": {
+        "DDOS": 128027,
+        "BENIGN": 97718
+      },
+      "label_distribution_after_dedup": {
+        "DDOS": 128016,
+        "BENIGN": 95096
+      },
+      "dtypes_raw": {
+        "int64": 54,
+        "float64": 24,
+        "str": 1
+      }
+    },
+    {
+      "file_name": "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv",
+      "file_size_bytes": 76906168,
+      "file_size_human": "73.3 MB",
+      "validation_passed": true,
+      "errors": [],
+      "warnings": [
+        "72,353 duplicate rows (25.3%). High duplication \u2014 investigate before training.",
+        "727 infinite values found (Inf/-Inf).  These will be replaced with NaN then imputed."
+      ],
+      "n_rows_raw": 286467,
+      "n_columns_raw": 79,
+      "n_rows_after_dedup": 214114,
+      "duplicates_removed": 72353,
+      "columns_dropped_in_cleaning": [
+        "Fwd Header Length.1"
+      ],
+      "n_missing_values": 15,
+      "n_infinite_values": 727,
+      "n_malformed_numeric_values": 0,
+      "excluded_columns": [
+        "Destination Port",
+        "Label"
+      ],
+      "n_safe_features_before_var_filter": 76,
+      "constant_columns": [
+        "Bwd PSH Flags",
+        "Fwd URG Flags",
+        "Bwd URG Flags",
+        "CWE Flag Count",
+        "Fwd Avg Bytes/Bulk",
+        "Fwd Avg Packets/Bulk",
+        "Fwd Avg Bulk Rate",
+        "Bwd Avg Bytes/Bulk",
+        "Bwd Avg Packets/Bulk",
+        "Bwd Avg Bulk Rate"
+      ],
+      "label_distribution_raw": {
+        "PORTSCAN": 158930,
+        "BENIGN": 127537
+      },
+      "label_distribution_after_dedup": {
+        "BENIGN": 123295,
+        "PORTSCAN": 90819
+      },
+      "dtypes_raw": {
+        "int64": 54,
+        "float64": 24,
+        "str": 1
+      }
+    },
+    {
+      "file_name": "Monday-WorkingHours.pcap_ISCX.csv",
+      "file_size_bytes": 176927918,
+      "file_size_human": "168.7 MB",
+      "validation_passed": true,
+      "errors": [],
+      "warnings": [
+        "No attack rows found.  The dataset appears to contain only BENIGN traffic.  Supervised training requires at least some attack rows.",
+        "810 infinite values found (Inf/-Inf).  These will be replaced with NaN then imputed."
+      ],
+      "n_rows_raw": 529918,
+      "n_columns_raw": 79,
+      "n_rows_after_dedup": 502983,
+      "duplicates_removed": 26935,
+      "columns_dropped_in_cleaning": [
+        "Fwd Header Length.1"
+      ],
+      "n_missing_values": 64,
+      "n_infinite_values": 810,
+      "n_malformed_numeric_values": 0,
+      "excluded_columns": [
+        "Destination Port",
+        "Label"
+      ],
+      "n_safe_features_before_var_filter": 76,
+      "constant_columns": [
+        "Bwd PSH Flags",
+        "Fwd URG Flags",
+        "Bwd URG Flags",
+        "CWE Flag Count",
+        "Fwd Avg Bytes/Bulk",
+        "Fwd Avg Packets/Bulk",
+        "Fwd Avg Bulk Rate",
+        "Bwd Avg Bytes/Bulk",
+        "Bwd Avg Packets/Bulk",
+        "Bwd Avg Bulk Rate"
+      ],
+      "label_distribution_raw": {
+        "BENIGN": 529918
+      },
+      "label_distribution_after_dedup": {
+        "BENIGN": 502983
+      },
+      "dtypes_raw": {
+        "int64": 54,
+        "float64": 24,
+        "str": 1
+      }
+    }
+  ]
+}
