@@ -99,10 +99,10 @@ def predict_supervised(
         if model is not None:
             X_transformed = pipeline.transform(X)
             pred_proba = model.predict_proba(X_transformed)
-            pred_int = model.predict(X_transformed)
+            classes = getattr(model, "classes_", None)
         else:
             pred_proba = pipeline.predict_proba(X)
-            pred_int = pipeline.predict(X)
+            classes = getattr(pipeline, "classes_", None)
 
     logger.info("Supervised inference: %d flows in %s", len(X), t)
 
@@ -113,10 +113,26 @@ def predict_supervised(
         # Report probability of the predicted class
         prob_values = np.where(pred_int == 1, attack_proba, pred_proba[:, 0])
     else:
-        prob_values = pred_proba.max(axis=1)
+        best_idx = np.argmax(pred_proba, axis=1)
+        pred_int = classes[best_idx] if classes is not None else best_idx
+        prob_values = (
+            pred_proba[np.arange(len(pred_proba)), best_idx]
+            if len(pred_proba) > 0
+            else np.array([], dtype=np.float64)
+        )
+
+    if len(pred_int) > 0:
+        uniq_preds, inv = np.unique(pred_int, return_inverse=True)
+        mapped_uniq = np.array(
+            [label_mapping.get(int(p), str(p)) for p in uniq_preds],
+            dtype=object,
+        )
+        label_values = mapped_uniq[inv]
+    else:
+        label_values = np.array([], dtype=str)
 
     pred_labels = pd.Series(
-        [label_mapping.get(int(p), str(p)) for p in pred_int],
+        label_values,
         index=X_raw.index,
         name="supervised_prediction",
     )
@@ -210,10 +226,22 @@ def run_inference(
     n = len(X_raw)
     result = pd.DataFrame(index=X_raw.index)
 
+    # Pre-align once if both artefacts expect the exact same feature columns
+    shared_aligned: Optional[pd.DataFrame] = None
+    if (
+        supervised_artefact is not None
+        and anomaly_artefact is not None
+        and supervised_artefact.get("feature_columns") == anomaly_artefact.get("feature_columns")
+    ):
+        shared_aligned = _align_features(X_raw, supervised_artefact["feature_columns"])
+
     # Supervised
     if supervised_artefact is not None:
         try:
-            preds, probs = predict_supervised(supervised_artefact, X_raw)
+            preds, probs = predict_supervised(
+                supervised_artefact,
+                shared_aligned if shared_aligned is not None else X_raw,
+            )
             result["supervised_prediction"] = preds
             result["supervised_probability"] = probs
         except Exception as exc:  # noqa: BLE001
@@ -227,7 +255,10 @@ def run_inference(
     # Anomaly
     if anomaly_artefact is not None:
         try:
-            scores, flags = predict_anomaly(anomaly_artefact, X_raw)
+            scores, flags = predict_anomaly(
+                anomaly_artefact,
+                shared_aligned if shared_aligned is not None else X_raw,
+            )
             result["anomaly_score"] = scores
             result["anomaly_flag"] = flags
         except Exception as exc:  # noqa: BLE001
@@ -251,21 +282,28 @@ def _align_features(X_raw: pd.DataFrame, feature_cols: list[str]) -> pd.DataFram
     Missing columns are filled with NaN so the pipeline can impute them.
     Extra columns are silently dropped.
     """
-    missing = [c for c in feature_cols if c not in X_raw.columns]
-    if missing:
-        logger.warning(
-            "%d expected feature column(s) not found in input — "
-            "will be filled with NaN: %s",
-            len(missing), missing[:10],
-        )
+    if list(X_raw.columns) == feature_cols:
+        aligned = X_raw
+    else:
+        missing = [c for c in feature_cols if c not in X_raw.columns]
+        if missing:
+            logger.warning(
+                "%d expected feature column(s) not found in input — "
+                "will be filled with NaN: %s",
+                len(missing), missing[:10],
+            )
+        aligned = X_raw.reindex(columns=feature_cols)
 
-    aligned = pd.DataFrame(index=X_raw.index)
-    for col in feature_cols:
-        if col in X_raw.columns:
-            aligned[col] = X_raw[col]
-        else:
-            aligned[col] = np.nan
-
-    # Replace Inf/-Inf with NaN (CIC-IDS2017 known issue)
-    aligned.replace([np.inf, -np.inf], np.nan, inplace=True)
+    # Replace Inf/-Inf with NaN only when Inf values are actually present
+    if not aligned.empty and aligned.shape[1] > 0:
+        arr = aligned.to_numpy(dtype=np.float64, copy=False)
+        inf_mask = np.isinf(arr)
+        if inf_mask.any():
+            cols_with_inf = [
+                feature_cols[i] for i in np.flatnonzero(inf_mask.any(axis=0))
+            ]
+            aligned = aligned.copy()
+            aligned[cols_with_inf] = aligned[cols_with_inf].replace(
+                [np.inf, -np.inf], np.nan
+            )
     return aligned

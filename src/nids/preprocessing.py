@@ -23,7 +23,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.impute import SimpleImputer
 from sklearn.feature_selection import VarianceThreshold
 
-from nids.utils import get_logger, sanitise_label
+from nids.utils import get_logger, sanitise_label, sanitise_label_series
 
 logger = get_logger(__name__)
 
@@ -67,7 +67,7 @@ def encode_binary_label(
         Integer series: 1 = attack, 0 = benign.
         Rows that match neither are set to NaN (and should be investigated).
     """
-    normalised = series.apply(sanitise_label)
+    normalised = sanitise_label_series(series)
     result = pd.Series(np.nan, index=series.index, dtype="float64")
     # Benign → 0
     result[normalised == benign_label.upper()] = 0
@@ -108,7 +108,7 @@ def encode_multiclass_label(
         - Integer-coded series.
         - Mapping from label string to integer code.
     """
-    normalised = series.apply(sanitise_label)
+    normalised = sanitise_label_series(series)
     unique_labels = sorted(normalised.unique())
     # Ensure benign is code 0
     if benign_label.upper() in unique_labels:
@@ -192,16 +192,26 @@ def clean_dataframe(
             malformed_count += max(0, raw_non_null - int(coerced.notna().sum()))
             cleaned[col] = coerced
 
-    # Replace Inf/-Inf with NaN across numeric feature columns
+    # Replace Inf/-Inf with NaN across numeric feature columns (only touch columns with Inf)
     num_cols = cleaned[feature_candidates].select_dtypes(include=["number"]).columns.tolist()
-    inf_count = int(cleaned[num_cols].isin([np.inf, -np.inf]).sum().sum()) if num_cols else 0
-    if inf_count > 0:
-        cleaned[num_cols] = cleaned[num_cols].replace([np.inf, -np.inf], np.nan)
+    if num_cols and not cleaned.empty:
+        num_arr = cleaned[num_cols].to_numpy(dtype=np.float64, copy=False)
+        inf_mask = np.isinf(num_arr)
+        inf_count = int(inf_mask.sum())
+        if inf_count > 0:
+            cols_with_inf = [
+                num_cols[i] for i in np.flatnonzero(inf_mask.any(axis=0))
+            ]
+            cleaned[cols_with_inf] = cleaned[cols_with_inf].replace(
+                [np.inf, -np.inf], np.nan
+            )
+    else:
+        inf_count = 0
 
     # Normalise labels
     label_stripped = label_col.strip()
     if label_stripped in cleaned.columns:
-        cleaned[label_stripped] = cleaned[label_stripped].apply(sanitise_label)
+        cleaned[label_stripped] = sanitise_label_series(cleaned[label_stripped])
 
     # Drop exact duplicate rows (ignore source_file so cross-file duplicates are also caught)
     dups_removed = 0
@@ -261,10 +271,15 @@ def build_feature_matrix(
     X = df[numeric_cols].copy()
 
     # Replace Inf/-Inf with NaN (CIC-IDS2017 known issue)
-    n_inf = int((X.isin([np.inf, -np.inf])).sum().sum())
-    if n_inf:
-        logger.debug("Replacing %d Inf/-Inf values with NaN", n_inf)
-        X.replace([np.inf, -np.inf], np.nan, inplace=True)
+    if numeric_cols and not X.empty:
+        inf_mask = np.isinf(X.to_numpy(dtype=np.float64, copy=False))
+        n_inf = int(inf_mask.sum())
+        if n_inf:
+            logger.debug("Replacing %d Inf/-Inf values with NaN", n_inf)
+            cols_with_inf = [
+                numeric_cols[i] for i in np.flatnonzero(inf_mask.any(axis=0))
+            ]
+            X[cols_with_inf] = X[cols_with_inf].replace([np.inf, -np.inf], np.nan)
 
     logger.debug("Feature matrix: %d rows × %d columns", X.shape[0], X.shape[1])
     return X, numeric_cols

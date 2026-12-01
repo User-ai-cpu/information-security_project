@@ -100,9 +100,15 @@ def _load_config_cached(config_path: str) -> dict:
         return {}
 
 
-def _load_models(config: dict) -> tuple[object | None, object | None]:
-    """Attempt to load saved model artefacts from disk."""
+@st.cache_resource(show_spinner=False)
+def _load_single_model_cached(path_str: str, mtime_ns: int) -> object:
+    """Load and share a trained model artefact across reruns and sessions."""
     import joblib
+    return joblib.load(path_str)
+
+
+def _load_models(config: dict) -> tuple[object | None, object | None]:
+    """Attempt to load saved model artefacts from disk (cached by path + mtime)."""
     cfg_paths = config.get("paths", {})
     cfg_sup = config.get("supervised", {})
     cfg_an = config.get("anomaly", {})
@@ -116,14 +122,20 @@ def _load_models(config: dict) -> tuple[object | None, object | None]:
 
     if sup_path.exists():
         try:
-            supervised = joblib.load(sup_path)
+            sup_stat = sup_path.stat()
+            supervised = _load_single_model_cached(
+                str(sup_path.resolve()), sup_stat.st_mtime_ns
+            )
             logger.info("Loaded supervised model from %s", sup_path)
         except Exception as exc:
             st.warning(f"⚠️ Could not load supervised model: {exc}")
 
     if an_path.exists():
         try:
-            anomaly = joblib.load(an_path)
+            an_stat = an_path.stat()
+            anomaly = _load_single_model_cached(
+                str(an_path.resolve()), an_stat.st_mtime_ns
+            )
             logger.info("Loaded anomaly model from %s", an_path)
         except Exception as exc:
             st.warning(f"⚠️ Could not load anomaly model: {exc}")
@@ -464,6 +476,7 @@ elif page == "🗂️ Dataset & Training":
 
                     try:
                         m = train_supervised(run_cfg, progress_callback=_sup_cb)
+                        _load_single_model_cached.clear()
                         st.session_state["models_loaded"] = False
                         st.success(
                             f"Supervised training finished! Test Accuracy={m['classification_report']['accuracy']:.4f}, "
@@ -485,6 +498,7 @@ elif page == "🗂️ Dataset & Training":
 
                     try:
                         m = train_anomaly(run_cfg, progress_callback=_an_cb)
+                        _load_single_model_cached.clear()
                         st.session_state["models_loaded"] = False
                         st.success(
                             f"Anomaly training finished! Threshold={m['threshold_used']:.5f}, "
@@ -611,10 +625,10 @@ elif page == "🔍 Analyse Traffic":
     if st.button("▶ Run Analysis", type="primary", disabled=not (uploaded_file or selected_local)):
         from nids.data_loader import load_uploaded_file, load_dataset
         from nids.validation import validate_dataset, DataValidationError
-        from nids.preprocessing import build_feature_matrix, clean_dataframe
+        from nids.preprocessing import clean_dataframe
         from nids.feature_selection import get_safe_feature_columns
         from nids.predict import run_inference
-        from nids.hybrid_detector import build_hybrid_detector
+        from nids.hybrid_detector import HybridDetector
         from nids.reporting import build_analysis_summary, format_summary_text
 
         progress_bar = st.progress(0, text="Starting …")
@@ -625,6 +639,10 @@ elif page == "🔍 Analyse Traffic":
             status_text.markdown(f"*{msg}*")
 
         try:
+            # Release previous run buffers first to keep container RAM headroom high
+            st.session_state["results_df"] = None
+            st.session_state["raw_df"] = None
+
             # 1. Load (enforce upload size limit before reading into memory)
             _prog("Loading dataset …", 0.05)
             if uploaded_file:
@@ -643,10 +661,15 @@ elif page == "🔍 Analyse Traffic":
                     file_filter=selected_local.name,
                 )
 
-            # 2. Validate
+            # 2. Validate (skip full-row duplicate hashing since batch inference scores all rows)
             _prog("Validating dataset …", 0.15)
             cfg_feat = config.get("features", {})
-            report = validate_dataset(raw_df, exclude_columns=cfg_feat.get("exclude_always", []))
+            exclude_always = cfg_feat.get("exclude_always", [])
+            report = validate_dataset(
+                raw_df,
+                exclude_columns=exclude_always,
+                check_duplicates=False,
+            )
             if report.has_errors:
                 st.error("Dataset validation failed:\n" + "\n".join(report.errors))
                 for w in report.warnings:
@@ -660,10 +683,9 @@ elif page == "🔍 Analyse Traffic":
             raw_df, _ = clean_dataframe(
                 raw_df,
                 label_col=label_col,
-                extra_exclude=cfg_feat.get("exclude_always", []),
+                extra_exclude=exclude_always,
                 drop_duplicates=False,
             )
-            st.session_state["raw_df"] = raw_df
 
             # 3. Load models
             _prog("Loading trained models …", 0.30)
@@ -683,17 +705,14 @@ elif page == "🔍 Analyse Traffic":
                 )
                 st.stop()
 
-            # 4. Build feature matrix
+            # 4. Build feature view directly from cleaned DataFrame (zero redundant copies)
             _prog("Preparing features …", 0.45)
             feature_cols = get_safe_feature_columns(
-                raw_df, label_col=label_col,
-                extra_exclude=cfg_feat.get("exclude_always", []),
+                raw_df,
+                label_col=label_col,
+                extra_exclude=exclude_always,
             )
-            X, _ = build_feature_matrix(
-                raw_df, label_col=label_col,
-                extra_exclude=cfg_feat.get("exclude_always", []),
-            )
-            X = X[[c for c in feature_cols if c in X.columns]]
+            X = raw_df[feature_cols]
 
             # 5. Run inference
             _prog("Running model inference …", 0.60)
@@ -702,7 +721,6 @@ elif page == "🔍 Analyse Traffic":
 
             # 6. Apply hybrid decision (using UI/calibrated thresholds)
             _prog("Applying hybrid decision layer …", 0.80)
-            from nids.hybrid_detector import HybridDetector
             hybrid = HybridDetector(
                 attack_prob_threshold=float(sup_thr_ui),
                 use_anomaly=bool(use_anomaly_ui),
@@ -714,10 +732,10 @@ elif page == "🔍 Analyse Traffic":
                 anomaly_scores=inference_df["anomaly_score"],
             )
 
-            # 7. Assemble full results
-            results_df = raw_df.copy().reset_index(drop=True)
+            # 7. Assemble full results in-place without duplicating raw_df in RAM
+            results_df = raw_df.reset_index(drop=True)
             for col in hybrid_results.columns:
-                results_df[col] = hybrid_results[col].values
+                results_df[col] = hybrid_results[col].to_numpy()
 
             st.session_state["results_df"] = results_df
             st.session_state["analysis_done"] = True

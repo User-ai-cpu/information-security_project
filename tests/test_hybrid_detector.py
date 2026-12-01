@@ -149,6 +149,34 @@ class TestHybridDetectorBatch:
         result = detector.decide_batch(predictions, probabilities)
         assert list(result.index) == idx
 
+    def test_batch_matches_single_decide_parity(self, detector):
+        """Vectorised decide_batch must match row-by-row decide() across all edge cases."""
+        import numpy as np
+
+        idx = [10, 20, 30, 40, 50, 60, 70]
+        preds = pd.Series(
+            ["BENIGN", "DDOS_ATTACK", "DDOS_ATTACK", "BENIGN", None, np.nan, "PORTSCAN"],
+            index=idx,
+            dtype=object,
+        )
+        probs = pd.Series([0.95, 0.85, 0.45, 0.70, None, np.nan, 0.60], index=idx, dtype=object)
+        scores = pd.Series([0.12, 0.05, -0.25, -0.40, -0.30, np.nan, -0.50], index=idx, dtype=object)
+
+        batch_df = detector.decide_batch(preds, probs, scores)
+        row_records = []
+        for sp, pr, sc in zip(preds.tolist(), probs.tolist(), scores.tolist()):
+            r = detector.decide(sp, pr, sc)
+            row_records.append({
+                "supervised_prediction": r.supervised_prediction,
+                "supervised_probability": r.supervised_probability,
+                "anomaly_score": r.anomaly_score,
+                "anomaly_flag": r.anomaly_flag,
+                "alert_status": r.alert_status.value,
+                "alert_reason": r.alert_reason,
+            })
+        expected_df = pd.DataFrame(row_records, index=idx)
+        pd.testing.assert_frame_equal(batch_df, expected_df)
+
 
 class TestBuildHybridDetector:
     def test_builds_from_config(self, config_dict):

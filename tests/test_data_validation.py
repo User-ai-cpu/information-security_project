@@ -94,3 +94,21 @@ class TestValidateDataset:
         assert report.n_malformed_numeric_values >= 1
         assert "feature_00" in report.non_numeric_candidate_columns
         assert "feature_00" in report.usable_feature_columns
+
+    def test_load_uploaded_file_seekable_stream_without_copy_breakage(self, synthetic_df):
+        """load_uploaded_file should read seekable BytesIO directly and leave stream rewound."""
+        import io
+        from nids.data_loader import load_uploaded_file
+
+        csv_bytes = synthetic_df.to_csv(index=False).encode("utf-8")
+        buf = io.BytesIO(csv_bytes)
+        buf.name = "test_upload.csv"
+
+        loaded = load_uploaded_file(buf, max_rows=25)
+        assert len(loaded) == 25
+        assert loaded["source_file"].iloc[0] == "test_upload.csv"
+        assert buf.tell() == 0
+
+        loaded_full = load_uploaded_file(buf, max_rows=None)
+        assert len(loaded_full) == len(synthetic_df)
+        assert buf.tell() == 0

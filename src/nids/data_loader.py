@@ -237,26 +237,60 @@ def load_uploaded_file(
     """
     import io
 
-    try:
-        content = file_obj.read()
-    except AttributeError:
-        content = file_obj
+    # Avoid duplicating multi-hundred-MB buffers when file_obj is already seekable
+    # (Streamlit's UploadedFile subclasses io.BytesIO).
+    if isinstance(file_obj, (bytes, bytearray, memoryview)):
+        stream: object = io.BytesIO(file_obj)
+        rewind_original = False
+    elif hasattr(file_obj, "read") and hasattr(file_obj, "seek"):
+        stream = file_obj
+        rewind_original = True
+    elif hasattr(file_obj, "read"):
+        stream = io.BytesIO(file_obj.read())
+        rewind_original = False
+    else:
+        stream = file_obj
+        rewind_original = False
 
-    for enc in _CANDIDATE_ENCODINGS:
-        try:
-            df = pd.read_csv(
-                io.BytesIO(content),
-                encoding=enc,
-                nrows=max_rows,
-                low_memory=False,
-            )
-            df.columns = [c.strip() for c in df.columns]
-            df["source_file"] = getattr(file_obj, "name", "uploaded_file.csv")
-            return df
-        except UnicodeDecodeError:
-            continue
-        except Exception as exc:
-            raise ValueError(f"Cannot parse uploaded file as CSV: {exc}") from exc
+    source_name = getattr(file_obj, "name", "uploaded_file.csv")
+
+    try:
+        for enc in _CANDIDATE_ENCODINGS:
+            if hasattr(stream, "seek"):
+                stream.seek(0)
+            try:
+                if max_rows is None:
+                    try:
+                        df = pd.read_csv(stream, encoding=enc, engine="pyarrow")
+                    except Exception:
+                        if hasattr(stream, "seek"):
+                            stream.seek(0)
+                        df = pd.read_csv(
+                            stream,
+                            encoding=enc,
+                            nrows=max_rows,
+                            low_memory=False,
+                        )
+                else:
+                    df = pd.read_csv(
+                        stream,
+                        encoding=enc,
+                        nrows=max_rows,
+                        low_memory=False,
+                    )
+                df.columns = [c.strip() for c in df.columns]
+                df["source_file"] = source_name
+                return df
+            except UnicodeDecodeError:
+                continue
+            except Exception as exc:
+                raise ValueError(f"Cannot parse uploaded file as CSV: {exc}") from exc
+    finally:
+        if rewind_original and hasattr(file_obj, "seek"):
+            try:
+                file_obj.seek(0)
+            except Exception:
+                pass
 
     raise ValueError(
         "Cannot decode uploaded file. Ensure it is a UTF-8 or Windows-1252 CSV."

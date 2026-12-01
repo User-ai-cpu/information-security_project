@@ -21,7 +21,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
-from nids.utils import get_logger, sanitise_label
+from nids.utils import get_logger, sanitise_label, sanitise_label_series
 
 logger = get_logger(__name__)
 
@@ -126,6 +126,7 @@ def validate_dataset(
     df: pd.DataFrame,
     exclude_columns: Optional[list[str]] = None,
     expected_label_values: Optional[set[str]] = None,
+    check_duplicates: bool = True,
 ) -> ValidationReport:
     """
     Validate *df* for use in the AI-NIDS pipeline.
@@ -174,7 +175,7 @@ def validate_dataset(
     report.add_info(f"Label column detected: '{label_col}'")
 
     # ── 3. Label distribution ────────────────────────────────────────────────
-    normalised_labels = df[label_col].apply(sanitise_label)
+    normalised_labels = sanitise_label_series(df[label_col])
     label_counts = normalised_labels.value_counts(dropna=False).to_dict()
     report.label_distribution = {str(k): int(v) for k, v in label_counts.items()}
     report.add_info(f"Distinct labels (normalised): {list(label_counts.keys())}")
@@ -203,7 +204,7 @@ def validate_dataset(
         )
 
     # ── 4. Duplicate rows ────────────────────────────────────────────────────
-    n_dups = int(df.duplicated().sum())
+    n_dups = int(df.duplicated().sum()) if check_duplicates else 0
     report.n_duplicate_rows = n_dups
     if n_dups > 0:
         pct = 100.0 * n_dups / max(1, len(df))
@@ -285,9 +286,14 @@ def validate_dataset(
         else:
             report.add_info(msg + " Median imputation will handle these.")
 
-    # ── 8. Infinite values ────────────────────────────────────────────────────
-    # CIC-IDS2017 is known to contain Inf and -Inf values in some columns
-    n_inf = int((df[numeric_cols].isin([np.inf, -np.inf])).sum().sum()) if numeric_cols else 0
+    # ── 8 & 9. Infinite, all-NaN/Inf, and constant columns (vectorised) ─────
+    if numeric_cols and not df.empty:
+        num_arr = df[numeric_cols].to_numpy(dtype=np.float64, copy=False)
+        n_inf = int(np.isinf(num_arr).sum())
+    else:
+        num_arr = None
+        n_inf = 0
+
     report.n_infinite_values = n_inf
     if n_inf > 0:
         report.add_warning(
@@ -295,21 +301,30 @@ def validate_dataset(
             "These will be replaced with NaN then imputed."
         )
 
-    # ── 9. All-NaN or constant columns ───────────────────────────────────────
-    all_nan_cols = [
-        c for c in numeric_cols
-        if df[c].isnull().all() or df[c].replace([np.inf, -np.inf], np.nan).isnull().all()
-    ]
+    if numeric_cols and num_arr is not None:
+        finite_any = np.isfinite(num_arr).any(axis=0)
+        all_nan_cols = [
+            numeric_cols[i] for i, has_fin in enumerate(finite_any) if not has_fin
+        ]
+        constant_cols: list[str] = []
+        valid_indices = np.flatnonzero(finite_any)
+        if len(valid_indices) > 0:
+            sub_arr = num_arr[:, valid_indices]
+            col_mins = np.nanmin(sub_arr, axis=0)
+            col_maxs = np.nanmax(sub_arr, axis=0)
+            for idx_pos, is_const in zip(valid_indices, col_mins == col_maxs):
+                if is_const:
+                    constant_cols.append(numeric_cols[int(idx_pos)])
+    else:
+        all_nan_cols = []
+        constant_cols = []
+
     if all_nan_cols:
         report.add_warning(
             f"{len(all_nan_cols)} feature column(s) are entirely NaN/Inf "
             f"and will be dropped: {all_nan_cols[:5]}{'…' if len(all_nan_cols) > 5 else ''}"
         )
 
-    constant_cols = [
-        c for c in numeric_cols
-        if df[c].nunique(dropna=True) <= 1 and c not in all_nan_cols
-    ]
     report.constant_columns = constant_cols
     if constant_cols:
         report.add_info(

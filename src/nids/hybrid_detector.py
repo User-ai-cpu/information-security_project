@@ -244,29 +244,99 @@ class HybridDetector:
         n = len(supervised_predictions)
         logger.info("HybridDetector: processing batch of %d flows", n)
 
-        if anomaly_scores is None:
-            anomaly_iter = [None] * n
+        cols = [
+            "supervised_prediction",
+            "supervised_probability",
+            "anomaly_score",
+            "anomaly_flag",
+            "alert_status",
+            "alert_reason",
+        ]
+        if n == 0:
+            return pd.DataFrame(columns=cols, index=supervised_predictions.index)
+
+        # 1. Normalise supervised predictions (preserve None where missing/NaN)
+        sp_na = supervised_predictions.isna().to_numpy()
+        if sp_na.all():
+            sp_out = np.full(n, None, dtype=object)
+            is_non_benign = np.zeros(n, dtype=bool)
         else:
-            anomaly_iter = anomaly_scores.tolist()
+            sp_str = supervised_predictions.astype(str)
+            is_non_benign = (~sp_na) & (
+                sp_str.str.upper().to_numpy() != benign_label.upper()
+            )
+            sp_out = sp_str.to_numpy(dtype=object)
+            if sp_na.any():
+                sp_out = sp_out.copy()
+                sp_out[sp_na] = None
 
-        records: list[dict] = []
-        for sp, prob, ascore in zip(
-            supervised_predictions.tolist(),
-            supervised_probabilities.tolist(),
-            anomaly_iter,
-        ):
-            result = self.decide(sp, prob, ascore, benign_label=benign_label)
+        # 2. Normalise supervised probabilities
+        prob_arr = pd.to_numeric(
+            supervised_probabilities, errors="coerce"
+        ).to_numpy(dtype=np.float64)
+        prob_na = np.isnan(prob_arr)
+        prob_out: object = (
+            np.full(n, None, dtype=object) if prob_na.all() else prob_arr
+        )
 
-            records.append({
-                "supervised_prediction": result.supervised_prediction,
-                "supervised_probability": result.supervised_probability,
-                "anomaly_score": result.anomaly_score,
-                "anomaly_flag": result.anomaly_flag,
-                "alert_status": result.alert_status.value,
-                "alert_reason": result.alert_reason,
-            })
+        # 3. Normalise anomaly scores & flags
+        if anomaly_scores is None:
+            ascore_arr = np.full(n, np.nan, dtype=np.float64)
+            ascore_na = np.ones(n, dtype=bool)
+            ascore_out: object = np.full(n, None, dtype=object)
+        else:
+            ascore_arr = pd.to_numeric(
+                anomaly_scores, errors="coerce"
+            ).to_numpy(dtype=np.float64)
+            ascore_na = np.isnan(ascore_arr)
+            ascore_out = (
+                np.full(n, None, dtype=object) if ascore_na.all() else ascore_arr
+            )
 
-        return pd.DataFrame(records, index=supervised_predictions.index)
+        if self.use_anomaly and not ascore_na.all():
+            anomaly_flag = (~ascore_na) & (ascore_arr < self.anomaly_score_threshold)
+        else:
+            anomaly_flag = np.zeros(n, dtype=bool)
+
+        # 4. Vectorised priority rules (Rule 1: supervised attack -> Rule 2: anomaly -> Rule 3: no alert)
+        rule1 = is_non_benign & (~prob_na) & (prob_arr >= self.attack_prob_threshold)
+        rule2 = (~rule1) & anomaly_flag
+
+        alert_status = np.full(n, AlertStatus.NO_ALERT.value, dtype=object)
+        alert_reason = np.full(n, "No alert criteria met.", dtype=object)
+
+        if rule2.any():
+            alert_status[rule2] = AlertStatus.ANOMALOUS_REVIEW.value
+            an_thr_str = f"{self.anomaly_score_threshold:.4f}"
+            alert_reason[rule2] = [
+                f"Anomaly detector flagged flow: score={sc:.4f} "
+                f"< threshold={an_thr_str}.  "
+                "Supervised model did not identify a known attack class.  "
+                "Treat as suspicious behaviour requiring investigation."
+                for sc in ascore_arr[rule2]
+            ]
+
+        if rule1.any():
+            alert_status[rule1] = AlertStatus.LIKELY_KNOWN_ATTACK.value
+            sup_thr_str = f"{self.attack_prob_threshold:.2f}"
+            alert_reason[rule1] = [
+                f"Supervised model predicted '{sp}' "
+                f"with probability {pr:.2f} "
+                f"(threshold={sup_thr_str})."
+                for sp, pr in zip(sp_out[rule1], prob_arr[rule1])
+            ]
+
+        return pd.DataFrame(
+            {
+                "supervised_prediction": sp_out,
+                "supervised_probability": prob_out,
+                "anomaly_score": ascore_out,
+                "anomaly_flag": anomaly_flag,
+                "alert_status": alert_status,
+                "alert_reason": alert_reason,
+            },
+            index=supervised_predictions.index,
+        )
 
 
 # ---------------------------------------------------------------------------

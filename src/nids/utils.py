@@ -10,11 +10,17 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+_WHITESPACE_RE = re.compile(r"\s+")
 
 
 # ---------------------------------------------------------------------------
@@ -142,8 +148,34 @@ def sanitise_label(label: str) -> str:
     str
         Normalised label.
     """
-    import re
-    return re.sub(r"\s+", " ", str(label).strip()).upper()
+    return _WHITESPACE_RE.sub(" ", str(label).strip()).upper()
+
+
+def sanitise_label_series(series: "pd.Series") -> "pd.Series":
+    """
+    Vectorised equivalent of ``series.apply(sanitise_label)`` that normalises
+    only unique label values via ``pd.factorize``.
+    """
+    import numpy as np
+    import pandas as pd
+
+    if len(series) == 0:
+        return series.astype(str)
+
+    codes, uniques = pd.factorize(series, use_na_sentinel=True)
+    norm_uniques = np.array([sanitise_label(u) for u in uniques], dtype=object)
+
+    if (codes == -1).any():
+        first_na_pos = int(np.flatnonzero(codes == -1)[0])
+        na_norm = sanitise_label(series.iloc[first_na_pos])
+        out = np.empty(len(series), dtype=object)
+        valid_mask = codes >= 0
+        out[valid_mask] = norm_uniques[codes[valid_mask]]
+        out[~valid_mask] = na_norm
+    else:
+        out = norm_uniques[codes]
+
+    return pd.Series(out, index=series.index, name=series.name)
 
 
 def human_readable_bytes(num_bytes: int) -> str:
