@@ -401,6 +401,124 @@ def inject_global_theme_css() -> None:
             box-shadow: 0 3px 14px rgba(37, 40, 50, 0.035);
         }}
 
+        /* Structured Analysis Summary Card */
+        .nids-summary-card {{
+            background: {PALETTE["bg_card"]};
+            border: 1px solid {PALETTE["border"]};
+            border-radius: 18px;
+            padding: 20px 24px;
+            margin-top: 0.75rem;
+            margin-bottom: 1rem;
+            box-shadow: 0 4px 16px rgba(37, 40, 50, 0.04);
+        }}
+        .nids-summary-head {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            padding-bottom: 14px;
+            border-bottom: 1px solid {PALETTE["grid"]};
+            margin-bottom: 16px;
+        }}
+        .nids-summary-title-group {{
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }}
+        .nids-summary-title {{
+            font-size: 1.02rem;
+            font-weight: 700;
+            color: {PALETTE["text_primary"]};
+            margin: 0;
+        }}
+        .nids-summary-meta {{
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 12px;
+            font-size: 0.82rem;
+            color: {PALETTE["text_secondary"]};
+        }}
+        .nids-summary-file {{
+            background: {PALETTE["bg_panel"]};
+            border: 1px solid {PALETTE["border"]};
+            border-radius: 8px;
+            padding: 2px 9px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 0.79rem;
+            color: {PALETTE["text_primary"]};
+        }}
+        .nids-summary-grid {{
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 12px;
+            margin-bottom: 16px;
+        }}
+        .nids-summary-stat {{
+            background: {PALETTE["bg_panel"]};
+            border: 1px solid {PALETTE["border"]};
+            border-radius: 14px;
+            padding: 13px 16px;
+        }}
+        .nids-summary-stat.stat-attack {{
+            background: #FDF7F8;
+            border-color: #F3D4DC;
+        }}
+        .nids-summary-stat.stat-anomaly {{
+            background: #FAF7FD;
+            border-color: #E3D4F4;
+        }}
+        .nids-summary-stat.stat-benign {{
+            background: #F6FAFE;
+            border-color: #D5E5F6;
+        }}
+        .nids-summary-stat-label {{
+            font-size: 0.76rem;
+            font-weight: 600;
+            color: {PALETTE["text_secondary"]};
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            margin-bottom: 5px;
+        }}
+        .nids-summary-stat-val {{
+            font-size: 1.38rem;
+            font-weight: 700;
+            color: {PALETTE["text_primary"]};
+            letter-spacing: -0.02em;
+            line-height: 1.2;
+        }}
+        .nids-summary-foot {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            padding-top: 12px;
+            border-top: 1px solid {PALETTE["grid"]};
+            font-size: 0.82rem;
+            color: {PALETTE["text_secondary"]};
+        }}
+        .nids-summary-metrics {{
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 16px;
+        }}
+        .nids-summary-metrics strong {{
+            color: {PALETTE["text_primary"]};
+            font-weight: 600;
+        }}
+        .nids-summary-note {{
+            font-size: 0.79rem;
+            color: {PALETTE["text_muted"]};
+        }}
+        @media (max-width: 860px) {{
+            .nids-summary-grid {{
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }}
+        }}
+
         /* Detection Status Badges */
         .badge-attack {{
             background: {PALETTE["attack_tint"]};
@@ -702,6 +820,86 @@ def status_badge_html(status: str) -> str:
     if status == "ANOMALOUS_REVIEW":
         return '<span class="badge-anomaly">🔍 ANOMALY · INVESTIGATE</span>'
     return '<span class="badge-ok">✓ BENIGN · NO ALERT</span>'
+
+
+def render_analysis_summary_card(
+    summary: dict,
+    warnings: Optional[list[str]] = None,
+) -> None:
+    """Render a clean, structured enterprise summary card for a completed batch run."""
+    raw_ts = str(summary.get("timestamp", "—"))
+    clean_ts = raw_ts.replace("T", " ").split(".")[0] if "T" in raw_ts else raw_ts
+    files = ", ".join(str(f) for f in summary.get("dataset_files", ["—"])) or "—"
+
+    n_total = int(summary.get("n_total_flows", 0))
+    n_attack = int(summary.get("n_likely_attack", 0))
+    n_anomaly = int(summary.get("n_anomalous_review", 0))
+    n_ok = int(summary.get("n_no_alert", 0))
+    elapsed = float(summary.get("elapsed_seconds", 0.0))
+    fps = float(summary.get("flows_per_second", 0.0))
+    raw_mode = str(summary.get("mode", "OFFLINE_BATCH_ANALYSIS"))
+    mode_label = raw_mode.replace("_", " ").title()
+    note = str(
+        summary.get(
+            "note",
+            "Offline batch evaluation on benchmark flow records; throughput is not live capture latency.",
+        )
+    )
+
+    warn_html = ""
+    if warnings:
+        joined_w = " · ".join(html.escape(str(w).strip()) for w in warnings if w)
+        if joined_w:
+            warn_html = (
+                '<div style="margin-top:10px; padding:8px 12px; border-radius:10px; '
+                f'background:{PALETTE["yellow_tint"]}; border:1px solid #F2DFB8; '
+                f'color:{PALETTE["yellow_ink"]}; font-size:0.80rem;">'
+                f'<strong>Preprocessing note:</strong> {joined_w}'
+                '</div>'
+            )
+
+    card_html = (
+        '<div class="nids-summary-card">'
+        '<div class="nids-summary-head">'
+        '<div class="nids-summary-title-group">'
+        '<span class="nids-summary-title">Batch Analysis Summary</span>'
+        '<span class="nids-pill-mini nids-pill-ready">Completed</span>'
+        '</div>'
+        '<div class="nids-summary-meta">'
+        f'<span class="nids-summary-file">{html.escape(files)}</span>'
+        f'<span>{html.escape(clean_ts)}</span>'
+        '</div>'
+        '</div>'
+        '<div class="nids-summary-grid">'
+        '<div class="nids-summary-stat">'
+        '<div class="nids-summary-stat-label">Total Flows</div>'
+        f'<div class="nids-summary-stat-val">{n_total:,}</div>'
+        '</div>'
+        '<div class="nids-summary-stat stat-attack">'
+        '<div class="nids-summary-stat-label">Likely Attacks</div>'
+        f'<div class="nids-summary-stat-val">{n_attack:,}</div>'
+        '</div>'
+        '<div class="nids-summary-stat stat-anomaly">'
+        '<div class="nids-summary-stat-label">Review Needed</div>'
+        f'<div class="nids-summary-stat-val">{n_anomaly:,}</div>'
+        '</div>'
+        '<div class="nids-summary-stat stat-benign">'
+        '<div class="nids-summary-stat-label">No Alert</div>'
+        f'<div class="nids-summary-stat-val">{n_ok:,}</div>'
+        '</div>'
+        '</div>'
+        '<div class="nids-summary-foot">'
+        '<div class="nids-summary-metrics">'
+        f'<span>Elapsed: <strong>{elapsed:.2f}s</strong></span>'
+        f'<span>Throughput: <strong>{fps:,.1f} flows/s</strong></span>'
+        f'<span>Mode: <strong>{html.escape(mode_label)}</strong></span>'
+        '</div>'
+        f'<div class="nids-summary-note">{html.escape(note)}</div>'
+        '</div>'
+        f'{warn_html}'
+        '</div>'
+    )
+    st.markdown(card_html, unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------

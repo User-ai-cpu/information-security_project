@@ -44,6 +44,7 @@ from nids.ui_theme import (
     PASTEL_HEATMAP_SCALE,
     apply_plotly_theme,
     inject_global_theme_css,
+    render_analysis_summary_card,
     render_kpi_card,
     render_page_header,
     render_sidebar_brand,
@@ -293,14 +294,13 @@ if page == "🏠 Overview":
 
     if not st.session_state.get("analysis_done"):
         st.info(
-            "📂 No analysis has been run yet.  "
-            "Upload or select a CSV file in **🔍 Analyse Traffic**, or inspect/retrain models in **🗂️ Dataset & Training**.",
-            icon="ℹ️",
+            "No analysis has been run yet. "
+            "Upload or select a CSV file in **Analyse Traffic**, or inspect/retrain models in **Dataset & Training**.",
         )
     else:
-        summary = st.session_state.get("summary", {})
-        st.success(f"Last analysis: {summary.get('timestamp', '—')}")
-        st.json(summary)
+        summary = st.session_state.get("summary")
+        if summary:
+            render_analysis_summary_card(summary)
 
 
 # ---------------------------------------------------------------------------
@@ -532,7 +532,7 @@ elif page == "🗂️ Dataset & Training":
 elif page == "🔍 Analyse Traffic":
     render_page_header(
         "Analyse Network Traffic",
-        "Upload a CIC-IDS2017 flow CSV (or select a local dataset) to execute supervised DDoS classification and anomaly detection.",
+        "Upload a CIC-IDS2017 flow CSV or select a local dataset to run supervised DDoS classification and anomaly screening.",
         tag="BATCH DETECTION ENGINE",
     )
 
@@ -540,15 +540,6 @@ elif page == "🔍 Analyse Traffic":
     max_upload_mb = config.get("dashboard", {}).get("upload_limit_mb", 500)
     max_rows = config.get("dashboard", {}).get("max_analysis_rows", 100_000)
 
-    # ── Upload ───────────────────────────────────────────────────────────
-    uploaded_file = st.file_uploader(
-        f"Upload CSV file (max {max_upload_mb} MB)",
-        type=["csv"],
-        help="Place CIC-IDS2017 CSV files in data/raw/CIC-IDS2017/ or upload directly.",
-    )
-
-    # Also allow loading from the configured raw directory
-    st.caption("Or load from the configured data directory:")
     cfg_paths = config.get("paths", {})
     raw_dir = Path(cfg_paths.get("raw_data_dir", "data/raw/CIC-IDS2017"))
     available_csvs = sorted(raw_dir.glob("*.csv")) if raw_dir.exists() else []
@@ -559,84 +550,103 @@ elif page == "🔍 Analyse Traffic":
     if sample_csv.exists():
         local_options.append("[SYNTHETIC TEST FIXTURE] synthetic_sample.csv")
 
-    selected_name = st.selectbox(
-        "Select local file",
-        local_options,
-    )
-    if selected_name == "[SYNTHETIC TEST FIXTURE] synthetic_sample.csv":
-        selected_local = sample_csv
-        st.info("⚠️ Selected file is a **synthetic software-test fixture**, not real benchmark traffic.")
-    elif selected_name != "— None —":
-        selected_local = raw_dir / selected_name
+    with st.container(border=True):
+        col_src1, col_src2 = st.columns([3, 2])
+        with col_src1:
+            uploaded_file = st.file_uploader(
+                f"Upload CSV file (max {max_upload_mb} MB)",
+                type=["csv"],
+                help="Place CIC-IDS2017 CSV files in data/raw/CIC-IDS2017/ or upload directly.",
+            )
+        with col_src2:
+            selected_name = st.selectbox(
+                "Or select a dataset from workspace",
+                local_options,
+            )
+            if selected_name == "[SYNTHETIC TEST FIXTURE] synthetic_sample.csv":
+                selected_local = sample_csv
+                st.caption("Synthetic software-test fixture (not benchmark traffic).")
+            elif selected_name != "— None —":
+                selected_local = raw_dir / selected_name
 
-    if not available_csvs:
-        st.caption(
-            f"No CIC-IDS2017 CSV files found in `{raw_dir}`. Upload any CIC-IDS2017 CSV above, "
-            "use the synthetic fixture for a quick UI test, or fetch datasets in **🗂️ Dataset & Training**."
+            if not available_csvs:
+                st.caption(
+                    f"No raw CSVs in `{raw_dir}`. Upload a CSV on the left or fetch datasets in **Dataset & Training**."
+                )
+
+        # Ensure models are loaded so we can show calibrated default thresholds
+        if not st.session_state.get("models_loaded"):
+            sup_init, an_init = _load_models(config)
+            st.session_state["supervised_artefact"] = sup_init
+            st.session_state["anomaly_artefact"] = an_init
+            st.session_state["models_loaded"] = True
+
+        sup_art_cur = st.session_state.get("supervised_artefact")
+        an_art_cur = st.session_state.get("anomaly_artefact")
+        default_sup_thr = float(
+            (sup_art_cur or {}).get("decision_threshold")
+            or config.get("hybrid", {}).get("attack_probability_threshold", 0.60)
+        )
+        default_an_thr = float(
+            (an_art_cur or {}).get("score_threshold")
+            or config.get("anomaly", {}).get("score_threshold", -0.10)
         )
 
-    # Ensure models are loaded so we can show calibrated default thresholds
-    if not st.session_state.get("models_loaded"):
-        sup_init, an_init = _load_models(config)
-        st.session_state["supervised_artefact"] = sup_init
-        st.session_state["anomaly_artefact"] = an_init
-        st.session_state["models_loaded"] = True
+        col_ctrl, col_btn = st.columns([4, 1], vertical_alignment="bottom")
+        with col_ctrl:
+            analysis_row_limit = st.slider(
+                "Row limit per run",
+                min_value=1_000,
+                max_value=int(max_rows),
+                value=min(50_000, int(max_rows)),
+                step=5_000,
+            )
+        with col_btn:
+            run_clicked = st.button(
+                "Run Analysis",
+                type="primary",
+                width="stretch",
+                disabled=not (uploaded_file or selected_local),
+            )
 
-    sup_art_cur = st.session_state.get("supervised_artefact")
-    an_art_cur = st.session_state.get("anomaly_artefact")
-    default_sup_thr = float(
-        (sup_art_cur or {}).get("decision_threshold")
-        or config.get("hybrid", {}).get("attack_probability_threshold", 0.60)
-    )
-    default_an_thr = float(
-        (an_art_cur or {}).get("score_threshold")
-        or config.get("anomaly", {}).get("score_threshold", -0.10)
-    )
+        with st.expander("Policy & threshold settings", expanded=False):
+            use_anomaly_ui = st.checkbox(
+                "Enable Isolation Forest anomaly signal (Hybrid mode)",
+                value=bool(config.get("hybrid", {}).get("use_anomaly_detector", True)),
+            )
+            tcol1, tcol2 = st.columns(2)
+            with tcol1:
+                sup_thr_ui = st.slider(
+                    "Supervised attack probability threshold",
+                    min_value=0.10,
+                    max_value=0.99,
+                    value=min(max(default_sup_thr, 0.10), 0.99),
+                    step=0.01,
+                )
+            with tcol2:
+                an_thr_ui = st.slider(
+                    "Anomaly score threshold (flag scores below)",
+                    min_value=-0.30,
+                    max_value=0.20,
+                    value=min(max(default_an_thr, -0.30), 0.20),
+                    step=0.005,
+                    format="%.3f",
+                )
 
-    with st.expander("⚙️ Analysis & Hybrid Policy Thresholds", expanded=False):
-        use_anomaly_ui = st.checkbox(
-            "Enable Isolation Forest anomaly signal (Hybrid mode)",
-            value=bool(config.get("hybrid", {}).get("use_anomaly_detector", True)),
-        )
-        sup_thr_ui = st.slider(
-            "Supervised attack probability threshold",
-            min_value=0.10,
-            max_value=0.99,
-            value=min(max(default_sup_thr, 0.10), 0.99),
-            step=0.01,
-        )
-        an_thr_ui = st.slider(
-            "Anomaly score threshold (scores below this are flagged)",
-            min_value=-0.30,
-            max_value=0.20,
-            value=min(max(default_an_thr, -0.30), 0.20),
-            step=0.005,
-            format="%.3f",
-        )
-
-    analysis_row_limit = st.slider(
-        "Max rows to analyse (keeps memory usage laptop-friendly)",
-        min_value=1_000,
-        max_value=int(max_rows),
-        value=min(50_000, int(max_rows)),
-        step=5_000,
-    )
-
-    if st.button("▶ Run Analysis", type="primary", disabled=not (uploaded_file or selected_local)):
+    just_ran = False
+    if run_clicked:
         from nids.data_loader import load_uploaded_file, load_dataset
         from nids.validation import validate_dataset, DataValidationError
         from nids.preprocessing import clean_dataframe
         from nids.feature_selection import get_safe_feature_columns
         from nids.predict import run_inference
         from nids.hybrid_detector import HybridDetector
-        from nids.reporting import build_analysis_summary, format_summary_text
+        from nids.reporting import build_analysis_summary
 
-        progress_bar = st.progress(0, text="Starting …")
-        status_text = st.empty()
+        progress_slot = st.empty()
 
         def _prog(msg: str, pct: float) -> None:
-            progress_bar.progress(pct, text=msg)
-            status_text.markdown(f"*{msg}*")
+            progress_slot.progress(pct, text=msg)
 
         try:
             # Release previous run buffers first to keep container RAM headroom high
@@ -644,10 +654,11 @@ elif page == "🔍 Analyse Traffic":
             st.session_state["raw_df"] = None
 
             # 1. Load (enforce upload size limit before reading into memory)
-            _prog("Loading dataset …", 0.05)
+            _prog("Loading dataset…", 0.08)
             if uploaded_file:
                 max_bytes = int(max_upload_mb) * 1024 * 1024
                 if getattr(uploaded_file, "size", 0) > max_bytes:
+                    progress_slot.empty()
                     st.error(
                         f"Uploaded file exceeds the configured {max_upload_mb} MB limit."
                     )
@@ -662,7 +673,7 @@ elif page == "🔍 Analyse Traffic":
                 )
 
             # 2. Validate (skip full-row duplicate hashing since batch inference scores all rows)
-            _prog("Validating dataset …", 0.15)
+            _prog("Validating schema and feature columns…", 0.22)
             cfg_feat = config.get("features", {})
             exclude_always = cfg_feat.get("exclude_always", [])
             report = validate_dataset(
@@ -671,13 +682,11 @@ elif page == "🔍 Analyse Traffic":
                 check_duplicates=False,
             )
             if report.has_errors:
+                progress_slot.empty()
                 st.error("Dataset validation failed:\n" + "\n".join(report.errors))
                 for w in report.warnings:
                     st.warning(w)
                 st.stop()
-
-            for w in report.warnings:
-                st.warning(f"⚠ {w}")
 
             label_col = report.detected_label_column
             raw_df, _ = clean_dataframe(
@@ -688,7 +697,7 @@ elif page == "🔍 Analyse Traffic":
             )
 
             # 3. Load models
-            _prog("Loading trained models …", 0.30)
+            _prog("Checking trained model pipelines…", 0.38)
             if not st.session_state.get("models_loaded"):
                 sup, an = _load_models(config)
                 st.session_state["supervised_artefact"] = sup
@@ -699,14 +708,15 @@ elif page == "🔍 Analyse Traffic":
             an_art = st.session_state.get("anomaly_artefact")
 
             if sup_art is None and an_art is None:
+                progress_slot.empty()
                 st.warning(
-                    "⚠ No trained models found in `models/`.  "
-                    "Train the models first (see README.md § Training the models)."
+                    "No trained models found in `models/`. "
+                    "Train the models first in **Dataset & Training**."
                 )
                 st.stop()
 
             # 4. Build feature view directly from cleaned DataFrame (zero redundant copies)
-            _prog("Preparing features …", 0.45)
+            _prog("Preparing feature matrix…", 0.52)
             feature_cols = get_safe_feature_columns(
                 raw_df,
                 label_col=label_col,
@@ -715,12 +725,12 @@ elif page == "🔍 Analyse Traffic":
             X = raw_df[feature_cols]
 
             # 5. Run inference
-            _prog("Running model inference …", 0.60)
+            _prog("Running supervised and anomaly models…", 0.68)
             with Timer("Inference") as t:
                 inference_df = run_inference(sup_art, an_art, X)
 
             # 6. Apply hybrid decision (using UI/calibrated thresholds)
-            _prog("Applying hybrid decision layer …", 0.80)
+            _prog("Applying hybrid decision policy…", 0.86)
             hybrid = HybridDetector(
                 attack_prob_threshold=float(sup_thr_ui),
                 use_anomaly=bool(use_anomaly_ui),
@@ -742,16 +752,26 @@ elif page == "🔍 Analyse Traffic":
 
             summary = build_analysis_summary(results_df, loaded_files, t.elapsed, config)
             st.session_state["summary"] = summary
+            st.session_state["analysis_warnings"] = list(report.warnings)
 
-            _prog("Done!", 1.0)
-            st.success(format_summary_text(summary))
+            progress_slot.empty()
+            just_ran = True
+            render_analysis_summary_card(summary, warnings=report.warnings)
 
         except DataValidationError as exc:
-            st.error(f"❌ Validation error: {exc}")
+            progress_slot.empty()
+            st.error(f"Validation error: {exc}")
         except Exception as exc:
-            st.error(f"❌ Unexpected error: {exc}")
+            progress_slot.empty()
+            st.error(f"Unexpected error: {exc}")
             with st.expander("Traceback"):
                 st.code(traceback.format_exc())
+
+    if not just_ran and st.session_state.get("analysis_done") and st.session_state.get("summary"):
+        render_analysis_summary_card(
+            st.session_state["summary"],
+            warnings=st.session_state.get("analysis_warnings"),
+        )
 
 
 # ---------------------------------------------------------------------------
