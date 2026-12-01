@@ -27,11 +27,37 @@ import time
 import traceback
 from pathlib import Path
 
-# ── Make src/ importable without installing the package ──────────────────────
+# ── Make src/ importable & hot-reload safe on Streamlit Cloud ────────────────
 _ROOT = Path(__file__).parent.resolve()
 _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
+
+
+def _sync_local_nids_modules(src_dir: Path) -> None:
+    """Evict stale cached ``nids`` modules when ``src/nids/*.py`` changes on hot-deploy."""
+    pkg_dir = src_dir / "nids"
+    if not pkg_dir.exists():
+        return
+    current_snapshot = {
+        str(p): p.stat().st_mtime_ns for p in pkg_dir.rglob("*.py")
+    }
+    prev_snapshot = getattr(sys, "_nids_mtime_snapshot", None)
+    src_prefix = str(src_dir.resolve())
+    stale_path = any(
+        (m := sys.modules.get(k)) is not None
+        and getattr(m, "__file__", None) is not None
+        and not str(Path(m.__file__).resolve()).startswith(src_prefix)
+        for k in list(sys.modules)
+        if k == "nids" or k.startswith("nids.")
+    )
+    if prev_snapshot != current_snapshot or stale_path:
+        for k in [k for k in list(sys.modules) if k == "nids" or k.startswith("nids.")]:
+            sys.modules.pop(k, None)
+        setattr(sys, "_nids_mtime_snapshot", current_snapshot)
+
+
+_sync_local_nids_modules(_SRC)
 
 import pandas as pd
 import plotly.graph_objects as go
