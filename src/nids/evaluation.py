@@ -29,20 +29,21 @@ from sklearn.metrics import (
     average_precision_score,
 )
 
+from nids.ui_theme import PALETTE, PASTEL_HEATMAP_SCALE, apply_plotly_theme
 from nids.utils import get_logger
 
 logger = get_logger(__name__)
 
-# Colour palette — dark professional theme compatible
+# Colour palette — warm light surface + pastel cybersecurity semantics
 _COLOURS = {
-    "benign": "#2ecc71",
-    "attack": "#e74c3c",
-    "anomaly": "#f39c12",
-    "no_alert": "#7f8c8d",
-    "likely_known": "#e74c3c",
-    "review": "#f39c12",
-    "primary": "#3498db",
-    "secondary": "#9b59b6",
+    "benign": PALETTE["pastel_blue"],       # #A9C8EA
+    "attack": PALETTE["pastel_coral"],      # #F2A5B7
+    "anomaly": PALETTE["pastel_purple"],    # #C8A5E8
+    "no_alert": PALETTE["neutral"],
+    "likely_known": PALETTE["pastel_coral"],
+    "review": PALETTE["pastel_purple"],
+    "primary": PALETTE["brand"],            # #5B7DB1
+    "secondary": "#9C78CC",
 }
 
 
@@ -58,27 +59,14 @@ def plot_confusion_matrix(
 ) -> go.Figure:
     """
     Return an interactive Plotly confusion matrix heatmap.
-
-    Parameters
-    ----------
-    y_true, y_pred : np.ndarray
-        True and predicted integer labels.
-    class_names : list[str] | None
-        Human-readable class names (index-aligned to class integers).
-    title : str
-
-    Returns
-    -------
-    go.Figure
     """
     cm = confusion_matrix(y_true, y_pred)
     if class_names is None:
         class_names = [str(i) for i in range(cm.shape[0])]
 
-    # Annotate with counts and percentages
     total = cm.sum()
     annotations = [
-        [f"{v}<br>({100*v/max(total,1):.1f}%)" for v in row]
+        [f"{v:,}<br>({100*v/max(total,1):.1f}%)" for v in row]
         for row in cm
     ]
 
@@ -89,18 +77,13 @@ def plot_confusion_matrix(
             y=class_names,
             text=annotations,
             texttemplate="%{text}",
-            colorscale="Blues",
+            textfont={"color": PALETTE["text_primary"], "size": 13},
+            colorscale=PASTEL_HEATMAP_SCALE,
             showscale=True,
         )
     )
-    fig.update_layout(
-        title=title,
-        xaxis_title="Predicted",
-        yaxis_title="Actual",
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font_color="white",
-    )
+    apply_plotly_theme(fig, title=title)
+    fig.update_layout(xaxis_title="Predicted", yaxis_title="Actual")
     return fig
 
 
@@ -127,22 +110,19 @@ def plot_roc_curve(
         x=fpr, y=tpr,
         mode="lines",
         name=f"{model_label} (AUC={auc:.3f})",
-        line=dict(color=_COLOURS["primary"], width=2),
+        line=dict(color=_COLOURS["primary"], width=2.5),
     ))
     fig.add_trace(go.Scatter(
         x=[0, 1], y=[0, 1],
         mode="lines",
         name="Random Classifier",
-        line=dict(color=_COLOURS["no_alert"], dash="dash"),
+        line=dict(color=_COLOURS["no_alert"], dash="dash", width=1.5),
     ))
+    apply_plotly_theme(fig, title=title)
     fig.update_layout(
-        title=title,
         xaxis_title="False Positive Rate",
         yaxis_title="True Positive Rate (Recall)",
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font_color="white",
-        legend=dict(x=0.6, y=0.1),
+        legend=dict(x=0.58, y=0.1),
     )
     return fig
 
@@ -169,18 +149,12 @@ def plot_pr_curve(
         x=recall, y=precision,
         mode="lines",
         name=f"{model_label} (AP={ap:.3f})",
-        line=dict(color=_COLOURS["secondary"], width=2),
+        line=dict(color=_COLOURS["secondary"], width=2.5),
         fill="tozeroy",
-        fillcolor=f"rgba(155,89,182,0.15)",
+        fillcolor="rgba(200, 165, 232, 0.25)",
     ))
-    fig.update_layout(
-        title=title,
-        xaxis_title="Recall",
-        yaxis_title="Precision",
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font_color="white",
-    )
+    apply_plotly_theme(fig, title=title)
+    fig.update_layout(xaxis_title="Recall", yaxis_title="Precision")
     return fig
 
 
@@ -191,15 +165,6 @@ def plot_pr_curve(
 def plot_alert_distribution(results_df: pd.DataFrame) -> go.Figure:
     """
     Bar chart of LIKELY_KNOWN_ATTACK / ANOMALOUS_REVIEW / NO_ALERT counts.
-
-    Parameters
-    ----------
-    results_df : pd.DataFrame
-        DataFrame with an ``alert_status`` column.
-
-    Returns
-    -------
-    go.Figure
     """
     if "alert_status" not in results_df.columns:
         return _empty_figure("Alert Distribution (no results)")
@@ -213,22 +178,29 @@ def plot_alert_distribution(results_df: pd.DataFrame) -> go.Figure:
         "NO_ALERT": _COLOURS["benign"],
         "ERROR": _COLOURS["no_alert"],
     }
+    border_map = {
+        "LIKELY_KNOWN_ATTACK": PALETTE["attack_ink"],
+        "ANOMALOUS_REVIEW": PALETTE["anomaly_ink"],
+        "NO_ALERT": PALETTE["benign_ink"],
+        "ERROR": PALETTE["text_secondary"],
+    }
     colours = [colour_map.get(s, _COLOURS["primary"]) for s in counts["status"]]
+    borders = [border_map.get(s, PALETTE["text_primary"]) for s in counts["status"]]
 
     fig = go.Figure(go.Bar(
         x=counts["status"],
         y=counts["count"],
-        marker_color=colours,
-        text=counts["count"],
+        marker=dict(color=colours, line=dict(color=borders, width=1.1)),
+        text=[f"{v:,}" for v in counts["count"]],
         textposition="outside",
+        textfont=dict(color=PALETTE["text_primary"]),
     ))
+    apply_plotly_theme(fig, title="Alert Status Distribution")
+    max_y = float(counts["count"].max()) if len(counts) else 1.0
     fig.update_layout(
-        title="Alert Status Distribution",
         xaxis_title="Alert Status",
         yaxis_title="Number of Flows",
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font_color="white",
+        yaxis=dict(range=[0, max_y * 1.16]),
     )
     return fig
 
@@ -259,7 +231,7 @@ def plot_anomaly_score_distribution(
                 fig.add_trace(go.Histogram(
                     x=scores[mask],
                     name=name,
-                    opacity=0.7,
+                    opacity=0.78,
                     marker_color=colour,
                     nbinsx=60,
                 ))
@@ -268,28 +240,26 @@ def plot_anomaly_score_distribution(
         fig.add_trace(go.Histogram(
             x=scores,
             name="Anomaly Scores",
-            marker_color=_COLOURS["primary"],
+            marker_color=_COLOURS["anomaly"],
             nbinsx=60,
-            opacity=0.8,
+            opacity=0.82,
         ))
 
     if threshold is not None:
         fig.add_vline(
             x=threshold,
             line_dash="dash",
-            line_color=_COLOURS["anomaly"],
+            line_color=PALETTE["anomaly_ink"],
+            line_width=2,
             annotation_text=f"Threshold ({threshold:.3f})",
-            annotation_font_color=_COLOURS["anomaly"],
+            annotation_font_color=PALETTE["anomaly_ink"],
         )
 
+    apply_plotly_theme(fig, title=title)
     fig.update_layout(
-        title=title,
         xaxis_title="Anomaly Score (lower = more anomalous)",
         yaxis_title="Count",
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font_color="white",
-        legend=dict(x=0.75, y=0.95),
+        legend=dict(x=0.72, y=0.95),
     )
     return fig
 
@@ -312,7 +282,7 @@ def plot_time_trend(
         return None
 
     try:
-        ts = pd.to_datetime(results_df[timestamp_col], infer_datetime_format=True, errors="coerce")
+        ts = pd.to_datetime(results_df[timestamp_col], errors="coerce")
         if ts.isna().mean() > 0.5:
             logger.warning("More than 50%% of timestamps could not be parsed — skipping time trend.")
             return None
@@ -329,18 +299,13 @@ def plot_time_trend(
             grouped, x="_ts", y="count", color="alert_status",
             title=f"Alert Trend Over Time (bin={freq})",
             color_discrete_map={
-                "LIKELY_KNOWN_ATTACK": _COLOURS["attack"],
-                "ANOMALOUS_REVIEW": _COLOURS["anomaly"],
-                "NO_ALERT": _COLOURS["benign"],
+                "LIKELY_KNOWN_ATTACK": PALETTE["attack"],
+                "ANOMALOUS_REVIEW": PALETTE["anomaly"],
+                "NO_ALERT": PALETTE["benign"],
             },
         )
-        fig.update_layout(
-            xaxis_title="Time",
-            yaxis_title="Flows",
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            font_color="white",
-        )
+        apply_plotly_theme(fig, title=f"Alert Trend Over Time (bin={freq})")
+        fig.update_layout(xaxis_title="Time", yaxis_title="Flows")
         return fig
     except Exception as exc:
         logger.warning("Failed to build time trend chart: %s", exc)
@@ -413,11 +378,14 @@ def build_comparison_table(
 
 def _empty_figure(title: str) -> go.Figure:
     fig = go.Figure()
+    apply_plotly_theme(fig, title=title)
     fig.update_layout(
-        title=title,
-        annotations=[dict(text="No data available", showarrow=False, font_size=16)],
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font_color="white",
+        annotations=[
+            dict(
+                text="No data available",
+                showarrow=False,
+                font=dict(size=14, color=PALETTE["text_secondary"]),
+            )
+        ],
     )
     return fig

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-30T22:43:39.229659",
+  "generated_at": "2026-12-01T02:03:18.937651",
   "environment": {
     "python_version": "3.14.5",
     "platform": "Windows-11-10.0.26200-SP0",
@@ -174,8 +174,8 @@
       "LIKELY_KNOWN_ATTACK": 16204,
       "ANOMALOUS_REVIEW": 974
     },
-    "combined_inference_seconds": 0.7909,
-    "combined_throughput_flows_per_sec": 49971.0
+    "combined_inference_seconds": 0.5792,
+    "combined_throughput_flows_per_sec": 68229.6
   },
   "unseen_portscan_test": {
     "supervised": {
@@ -336,8 +336,8 @@
     "files": [
       "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv"
     ],
-    "elapsed_seconds": 3.4337,
-    "throughput_flows_per_sec": 46255.2
+    "elapsed_seconds": 3.018,
+    "throughput_flows_per_sec": 52625.9
   },
   "saved_figures": [
     "reports\\figures\\confusion_matrices.png",

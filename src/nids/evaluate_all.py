@@ -125,9 +125,25 @@ def _save_figures(
     m_anom: dict[str, Any],
     m_hyb: dict[str, Any],
 ) -> list[str]:
-    """Generate and save matplotlib evaluation PNGs."""
+    """Generate and save warm light-pastel matplotlib evaluation PNGs."""
+    from matplotlib.colors import LinearSegmentedColormap
+
     ensure_dir(figures_dir)
-    plt.style.use("dark_background")
+    plt.style.use("default")
+    plt.rcParams.update({
+        "figure.facecolor": "#FBF9F5",
+        "axes.facecolor": "#FFFFFF",
+        "axes.edgecolor": "#E7E2D8",
+        "axes.labelcolor": "#252832",
+        "text.color": "#252832",
+        "xtick.color": "#6B7280",
+        "ytick.color": "#6B7280",
+        "grid.color": "#ECE6DC",
+        "font.sans-serif": ["DejaVu Sans", "Arial", "sans-serif"],
+    })
+    pastel_cm_cmap = LinearSegmentedColormap.from_list(
+        "pastel_nids", ["#FBF9F5", "#E8EFF9", "#C5DBF2", "#A9C8EA"]
+    )
     saved: list[str] = []
 
     # 1. Confusion Matrices (3-way)
@@ -139,26 +155,25 @@ def _save_figures(
     ]
     for ax, (title, yp) in zip(axes, specs):
         cm = confusion_matrix(y_test, yp, labels=[0, 1])
-        ax.imshow(cm, cmap="Blues")
-        ax.set_title(title, fontsize=11)
+        ax.imshow(cm, cmap=pastel_cm_cmap)
+        ax.set_title(title, fontsize=11, fontweight="bold", pad=10)
         ax.set_xticks([0, 1])
         ax.set_yticks([0, 1])
         ax.set_xticklabels(["BENIGN", "ALERT"])
         ax.set_yticklabels(["BENIGN", "ATTACK"])
         ax.set_xlabel("Predicted")
         ax.set_ylabel("Actual")
-        thresh = cm.max() / 2.0
         for i in range(2):
             for j in range(2):
                 ax.text(
                     j, i, f"{cm[i, j]:,}",
                     ha="center", va="center",
-                    color="black" if cm[i, j] > thresh else "white",
+                    color="#252832",
                     fontsize=11, fontweight="bold",
                 )
     fig.tight_layout()
     p1 = figures_dir / "confusion_matrices.png"
-    fig.savefig(p1, dpi=150)
+    fig.savefig(p1, dpi=150, facecolor=fig.get_facecolor())
     plt.close(fig)
     saved.append(str(p1))
 
@@ -166,28 +181,28 @@ def _save_figures(
     fig, (ax_roc, ax_pr) = plt.subplots(1, 2, figsize=(12, 4.8))
     fpr_s, tpr_s, _ = roc_curve(y_test, sup_proba)
     fpr_a, tpr_a, _ = roc_curve(y_test, -anom_scores)
-    ax_roc.plot(fpr_s, tpr_s, label=f"Supervised RF (AUC={m_sup['roc_auc']:.4f})", lw=2)
-    ax_roc.plot(fpr_a, tpr_a, label=f"Anomaly IF (AUC={m_anom['roc_auc']:.4f})", lw=2)
-    ax_roc.plot([0, 1], [0, 1], "w--", alpha=0.5, label="Random")
-    ax_roc.set_title("ROC Curve — Held-Out DDoS Test Split")
+    ax_roc.plot(fpr_s, tpr_s, label=f"Supervised RF (AUC={m_sup['roc_auc']:.4f})", lw=2.3, color="#5B7DB1")
+    ax_roc.plot(fpr_a, tpr_a, label=f"Anomaly IF (AUC={m_anom['roc_auc']:.4f})", lw=2.3, color="#B88CE0")
+    ax_roc.plot([0, 1], [0, 1], "--", color="#9095A0", alpha=0.7, label="Random")
+    ax_roc.set_title("ROC Curve — Held-Out DDoS Test Split", fontweight="bold")
     ax_roc.set_xlabel("False Positive Rate")
     ax_roc.set_ylabel("True Positive Rate")
-    ax_roc.legend(loc="lower right")
-    ax_roc.grid(alpha=0.2)
+    ax_roc.legend(loc="lower right", frameon=True, facecolor="#FBF9F5", edgecolor="#E7E2D8")
+    ax_roc.grid(alpha=0.6)
 
     prec_s, rec_s, _ = precision_recall_curve(y_test, sup_proba)
     prec_a, rec_a, _ = precision_recall_curve(y_test, -anom_scores)
-    ax_pr.plot(rec_s, prec_s, label=f"Supervised RF (AP={m_sup['pr_auc']:.4f})", lw=2)
-    ax_pr.plot(rec_a, prec_a, label=f"Anomaly IF (AP={m_anom['pr_auc']:.4f})", lw=2)
-    ax_pr.set_title("Precision-Recall Curve — Held-Out DDoS Test Split")
+    ax_pr.plot(rec_s, prec_s, label=f"Supervised RF (AP={m_sup['pr_auc']:.4f})", lw=2.3, color="#5B7DB1")
+    ax_pr.plot(rec_a, prec_a, label=f"Anomaly IF (AP={m_anom['pr_auc']:.4f})", lw=2.3, color="#EA8CA3")
+    ax_pr.set_title("Precision-Recall Curve — Held-Out DDoS Test Split", fontweight="bold")
     ax_pr.set_xlabel("Recall")
     ax_pr.set_ylabel("Precision")
-    ax_pr.legend(loc="lower left")
-    ax_pr.grid(alpha=0.2)
+    ax_pr.legend(loc="lower left", frameon=True, facecolor="#FBF9F5", edgecolor="#E7E2D8")
+    ax_pr.grid(alpha=0.6)
 
     fig.tight_layout()
     p2 = figures_dir / "roc_pr_curves.png"
-    fig.savefig(p2, dpi=150)
+    fig.savefig(p2, dpi=150, facecolor=fig.get_facecolor())
     plt.close(fig)
     saved.append(str(p2))
 
@@ -197,28 +212,28 @@ def _save_figures(
     metric_labels = ["Precision (Attack)", "Recall (Attack)", "F1 (Attack)", "FPR (Benign)"]
     x = np.arange(len(metric_keys))
     width = 0.25
-    for idx, (label, m, colour) in enumerate([
-        ("Supervised (RF)", m_sup, "#3498db"),
-        ("Anomaly (IF)", m_anom, "#f39c12"),
-        ("Hybrid System", m_hyb, "#2ecc71"),
+    for idx, (label, m, colour, edge) in enumerate([
+        ("Supervised (RF)", m_sup, "#A9C8EA", "#5B7DB1"),
+        ("Anomaly (IF)", m_anom, "#C8A5E8", "#8B5FBF"),
+        ("Hybrid System", m_hyb, "#F3C3A9", "#B86E48"),
     ]):
         vals = [m[k] for k in metric_keys]
-        bars = ax.bar(x + (idx - 1) * width, vals, width, label=label, color=colour)
+        bars = ax.bar(x + (idx - 1) * width, vals, width, label=label, color=colour, edgecolor=edge, linewidth=1.0)
         for bar, v in zip(bars, vals):
             ax.text(
                 bar.get_x() + bar.get_width() / 2, v + 0.015,
-                f"{v:.3f}", ha="center", va="bottom", fontsize=8,
+                f"{v:.3f}", ha="center", va="bottom", fontsize=8.5, color="#252832",
             )
     ax.set_xticks(x)
     ax.set_xticklabels(metric_labels)
-    ax.set_ylim(0, 1.12)
+    ax.set_ylim(0, 1.14)
     ax.set_ylabel("Score / Rate")
-    ax.set_title("Approach Comparison — Held-Out DDoS Test Split")
-    ax.legend()
-    ax.grid(axis="y", alpha=0.2)
+    ax.set_title("Approach Comparison — Held-Out DDoS Test Split", fontweight="bold")
+    ax.legend(frameon=True, facecolor="#FBF9F5", edgecolor="#E7E2D8")
+    ax.grid(axis="y", alpha=0.6)
     fig.tight_layout()
     p3 = figures_dir / "approach_comparison.png"
-    fig.savefig(p3, dpi=150)
+    fig.savefig(p3, dpi=150, facecolor=fig.get_facecolor())
     plt.close(fig)
     saved.append(str(p3))
 
@@ -228,29 +243,29 @@ def _save_figures(
         fig, ax = plt.subplots(figsize=(9, 5.5))
         names = [f["feature"] for f in reversed(top_feats)]
         imps = [f["importance"] for f in reversed(top_feats)]
-        ax.barh(names, imps, color="#58a6ff")
+        ax.barh(names, imps, color="#A9C8EA", edgecolor="#5B7DB1", linewidth=0.9)
         ax.set_xlabel("Mean Decrease in Impurity")
-        ax.set_title("Top 15 Random Forest Features (CIC-IDS2017 DDoS vs Benign)")
-        ax.grid(axis="x", alpha=0.2)
+        ax.set_title("Top 15 Random Forest Features (CIC-IDS2017 DDoS vs Benign)", fontweight="bold")
+        ax.grid(axis="x", alpha=0.6)
         fig.tight_layout()
         p4 = figures_dir / "feature_importances.png"
-        fig.savefig(p4, dpi=150)
+        fig.savefig(p4, dpi=150, facecolor=fig.get_facecolor())
         plt.close(fig)
         saved.append(str(p4))
 
     # 5. Anomaly Score Distribution
     fig, ax = plt.subplots(figsize=(9, 4.8))
-    ax.hist(anom_scores[y_test == 0], bins=60, alpha=0.65, label="Benign", color="#2ecc71", density=True)
-    ax.hist(anom_scores[y_test == 1], bins=60, alpha=0.65, label="DDoS Attack", color="#e74c3c", density=True)
-    ax.axvline(anom_threshold, color="#f39c12", linestyle="--", lw=2, label=f"Threshold ({anom_threshold:.4f})")
-    ax.set_title("Isolation Forest Anomaly Score Distribution (Test Split)")
+    ax.hist(anom_scores[y_test == 0], bins=60, alpha=0.75, label="Benign", color="#A9C8EA", density=True)
+    ax.hist(anom_scores[y_test == 1], bins=60, alpha=0.72, label="DDoS Attack", color="#F2A5B7", density=True)
+    ax.axvline(anom_threshold, color="#7A49B7", linestyle="--", lw=2, label=f"Threshold ({anom_threshold:.4f})")
+    ax.set_title("Isolation Forest Anomaly Score Distribution (Test Split)", fontweight="bold")
     ax.set_xlabel("Decision Function Score (lower = more anomalous)")
     ax.set_ylabel("Density")
-    ax.legend()
-    ax.grid(alpha=0.2)
+    ax.legend(frameon=True, facecolor="#FBF9F5", edgecolor="#E7E2D8")
+    ax.grid(alpha=0.6)
     fig.tight_layout()
     p5 = figures_dir / "anomaly_score_distribution.png"
-    fig.savefig(p5, dpi=150)
+    fig.savefig(p5, dpi=150, facecolor=fig.get_facecolor())
     plt.close(fig)
     saved.append(str(p5))
 

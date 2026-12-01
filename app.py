@@ -20,6 +20,7 @@ Pages
 from __future__ import annotations
 
 import copy
+import html
 import json
 import sys
 import time
@@ -38,6 +39,17 @@ import streamlit as st
 
 from nids.utils import load_config, get_logger, Timer
 from nids.hybrid_detector import AlertStatus
+from nids.ui_theme import (
+    PALETTE,
+    PASTEL_HEATMAP_SCALE,
+    apply_plotly_theme,
+    inject_global_theme_css,
+    render_kpi_card,
+    render_page_header,
+    render_sidebar_brand,
+    render_sidebar_model_status,
+    status_badge_html,
+)
 
 logger = get_logger("app")
 
@@ -52,42 +64,9 @@ st.set_page_config(
 )
 
 # ---------------------------------------------------------------------------
-# Dark professional theme — injected via markdown
+# Centralized warm-cream & pastel SaaS theme
 # ---------------------------------------------------------------------------
-st.markdown(
-    """
-    <style>
-    /* ── Global background ── */
-    .stApp { background-color: #0d1117; color: #c9d1d9; }
-    section[data-testid="stSidebar"] { background-color: #161b22; }
-    .stApp header { background-color: #0d1117; }
-
-    /* ── Cards / metric boxes ── */
-    div[data-testid="metric-container"] {
-        background-color: #161b22;
-        border: 1px solid #30363d;
-        border-radius: 8px;
-        padding: 16px 20px;
-    }
-
-    /* ── Alert colour badges ── */
-    .badge-attack  { background:#e74c3c; color:#fff; padding:3px 10px; border-radius:4px; font-size:12px; }
-    .badge-anomaly { background:#f39c12; color:#fff; padding:3px 10px; border-radius:4px; font-size:12px; }
-    .badge-ok      { background:#2ecc71; color:#fff; padding:3px 10px; border-radius:4px; font-size:12px; }
-
-    /* ── DataFrames ── */
-    .stDataFrame { border: 1px solid #30363d; border-radius: 6px; }
-
-    /* ── Tabs ── */
-    button[data-baseweb="tab"] { color: #8b949e; }
-    button[data-baseweb="tab"][aria-selected="true"] { color: #58a6ff; border-bottom: 2px solid #58a6ff; }
-
-    /* ── Info / warning / error boxes ── */
-    .stAlert { border-radius: 6px; }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+inject_global_theme_css()
 
 # ---------------------------------------------------------------------------
 # Session-state keys
@@ -153,11 +132,7 @@ def _load_models(config: dict) -> tuple[object | None, object | None]:
 
 
 def _status_badge(status: str) -> str:
-    if status == "LIKELY_KNOWN_ATTACK":
-        return '<span class="badge-attack">⚠ LIKELY ATTACK</span>'
-    elif status == "ANOMALOUS_REVIEW":
-        return '<span class="badge-anomaly">🔍 INVESTIGATE</span>'
-    return '<span class="badge-ok">✓ NO ALERT</span>'
+    return status_badge_html(status)
 
 
 # ---------------------------------------------------------------------------
@@ -165,9 +140,7 @@ def _status_badge(status: str) -> str:
 # ---------------------------------------------------------------------------
 
 with st.sidebar:
-    st.title("🛡️ AI-NIDS")
-    st.caption("Network Intrusion Detection System\n*(Offline Analysis Mode)*")
-    st.divider()
+    render_sidebar_brand()
 
     page = st.radio(
         "Navigation",
@@ -185,8 +158,6 @@ with st.sidebar:
     )
 
     st.divider()
-    # Model status indicators
-    st.subheader("Model Status")
     config = _load_config_cached(str(_ROOT / "config" / "settings.yaml"))
     st.session_state["config"] = config
 
@@ -199,19 +170,16 @@ with st.sidebar:
             Path(config.get("paths", {}).get("model_dir", "models"))
             / config.get("anomaly", {}).get("model_filename", "anomaly_pipeline.joblib")
         ).exists()
-
-        st.markdown(
-            f"{'🟢' if sup_ok else '🔴'} Supervised (Random Forest)\n\n"
-            f"{'🟢' if an_ok else '🔴'} Anomaly (Isolation Forest)"
-        )
+        raw_dir_sb = Path(config.get("paths", {}).get("raw_data_dir", "data/raw/CIC-IDS2017"))
+        raw_count_sb = len(list(raw_dir_sb.glob("*.csv"))) if raw_dir_sb.exists() else 0
+        render_sidebar_model_status(sup_ok, an_ok, raw_count_sb)
     else:
         st.warning("settings.yaml not found.")
 
     st.divider()
     st.caption(
-        "⚠ **Offline analysis only.**\n\n"
-        "Results are model-generated assessments, "
-        "not confirmed incident conclusions."
+        "**Offline Academic Mode** · Outputs are model-generated assessments "
+        "requiring human review, not automated blocking or live capture."
     )
 
 
@@ -220,15 +188,10 @@ with st.sidebar:
 # ---------------------------------------------------------------------------
 
 if page == "🏠 Overview":
-    st.title("🛡️ AI-Based Network Intrusion Detection System")
-    st.markdown(
-        """
-        **Academic prototype** — offline analysis of labelled network-traffic datasets.
-
-        > ⚠️ This system **does not** monitor live networks, block traffic,
-        > or guarantee detection of zero-day attacks.
-        > All outputs are model-generated assessments requiring human review.
-        """
+    render_page_header(
+        "AI-Based Network Intrusion Detection System",
+        "Offline cybersecurity flow analytics combining supervised DDoS detection with behavioural anomaly screening.",
+        tag="OFFLINE BENCHMARK ANALYTICS",
     )
 
     col1, col2, col3, col4 = st.columns(4)
@@ -239,29 +202,82 @@ if page == "🏠 Overview":
     n_anomaly = int((results_df["alert_status"] == "ANOMALOUS_REVIEW").sum()) if results_df is not None else 0
     n_ok = int((results_df["alert_status"] == "NO_ALERT").sum()) if results_df is not None else 0
 
-    col1.metric("Total Flows Analysed", f"{total:,}")
-    col2.metric("Likely Attacks", f"{n_attack:,}", delta=None)
-    col3.metric("Anomalies (Investigate)", f"{n_anomaly:,}", delta=None)
-    col4.metric("No Alert", f"{n_ok:,}", delta=None)
+    with col1:
+        render_kpi_card(
+            "Total Flows Analysed",
+            f"{total:,}",
+            subtitle="Current session batch" if results_df is not None else "Run analysis to populate",
+            icon="📡",
+            tone="blue",
+        )
+    with col2:
+        render_kpi_card(
+            "Likely Known Attacks",
+            f"{n_attack:,}",
+            subtitle="Supervised DDoS detections",
+            icon="⚠️",
+            tone="coral",
+            accent_surface=True,
+        )
+    with col3:
+        render_kpi_card(
+            "Anomalies · Investigate",
+            f"{n_anomaly:,}",
+            subtitle="Unusual flows for review",
+            icon="🔎",
+            tone="purple",
+            accent_surface=True,
+        )
+    with col4:
+        render_kpi_card(
+            "Benign · No Alert",
+            f"{n_ok:,}",
+            subtitle="Cleared network flows",
+            icon="✓",
+            tone="peach",
+        )
 
-    st.divider()
-    st.subheader("How it works")
-    st.markdown(
-        """
-        | Layer | Method | Purpose |
-        |---|---|---|
-        | **Model A** | Random Forest classifier | Detect known DDoS / attack patterns |
-        | **Model B** | Isolation Forest | Flag unusual traffic (not seen in training) |
-        | **Hybrid** | Rule-based decision layer | Combine both for a final alert status |
+    st.markdown("<div style='height: 1rem'></div>", unsafe_allow_html=True)
 
-        **Alert statuses:**
-        - 🔴 `LIKELY_KNOWN_ATTACK` — supervised model predicts an attack class with high confidence
-        - 🟡 `ANOMALOUS_REVIEW` — anomaly detector flags unusual traffic (not confirmed attack)
-        - 🟢 `NO_ALERT` — no criteria met
-
-        Go to **🔍 Analyse Traffic** to load a dataset and run detection.
-        """
-    )
+    c_arch, c_scope = st.columns([3, 2])
+    with c_arch:
+        st.markdown(
+            """
+            <div class="nids-panel">
+                <h3 style="margin-top:0;">Hybrid Detection Architecture</h3>
+                <p style="color:#6B7280; font-size:0.9rem; margin-bottom:12px;">
+                    Each flow is evaluated independently by both models before the transparent rule-based policy assigns an alert category:
+                </p>
+                <div style="display:flex; flex-direction:column; gap:10px;">
+                    <div><span class="badge-attack">⚠ LIKELY KNOWN ATTACK</span>
+                        <span style="font-size:0.88rem; color:#252832; margin-left:8px;">Random Forest predicts a known attack class above its calibrated threshold.</span>
+                    </div>
+                    <div><span class="badge-anomaly">🔍 ANOMALY · INVESTIGATE</span>
+                        <span style="font-size:0.88rem; color:#252832; margin-left:8px;">Isolation Forest flags unusual flow behaviour when no known attack class is matched.</span>
+                    </div>
+                    <div><span class="badge-ok">✓ BENIGN · NO ALERT</span>
+                        <span style="font-size:0.88rem; color:#252832; margin-left:8px;">Neither detector crosses its validated alert threshold.</span>
+                    </div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c_scope:
+        st.markdown(
+            """
+            <div class="nids-panel">
+                <h3 style="margin-top:0;">Operational Boundaries</h3>
+                <ul style="color:#6B7280; font-size:0.88rem; line-height:1.65; padding-left:18px; margin-bottom:0;">
+                    <li><strong>Offline benchmark analysis</strong> on public flow datasets (CIC-IDS2017).</li>
+                    <li><strong>No live packet sniffing</strong> or automated firewall blocking.</li>
+                    <li><strong>Explainable outputs:</strong> individual model scores are always preserved alongside hybrid alerts.</li>
+                    <li><strong>Zero-day realism:</strong> anomalies indicate statistical deviation, not confirmed attacks.</li>
+                </ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     if not st.session_state.get("analysis_done"):
         st.info(
@@ -280,10 +296,10 @@ if page == "🏠 Overview":
 # ---------------------------------------------------------------------------
 
 elif page == "🗂️ Dataset & Training":
-    st.title("🗂️ Dataset Explorer, Model Training & Evaluation")
-    st.caption(
-        "Run dataset inspection, model training, threshold calibration, and 3-way evaluation "
-        "directly from the web interface."
+    render_page_header(
+        "Dataset Explorer, Model Training & Evaluation",
+        "Inspect CIC-IDS2017 CSV schemas, train leakage-aware models, calibrate validation thresholds, and regenerate 3-way benchmarks.",
+        tag="PIPELINE WORKSPACE",
     )
 
     config = copy.deepcopy(st.session_state.get("config") or {})
@@ -500,10 +516,10 @@ elif page == "🗂️ Dataset & Training":
 # ---------------------------------------------------------------------------
 
 elif page == "🔍 Analyse Traffic":
-    st.title("🔍 Analyse Traffic")
-    st.markdown(
-        "Upload a CIC-IDS2017 CSV file (or any supported CSV with the same schema) "
-        "to run DDoS detection and anomaly analysis."
+    render_page_header(
+        "Analyse Network Traffic",
+        "Upload a CIC-IDS2017 flow CSV (or select a local dataset) to execute supervised DDoS classification and anomaly detection.",
+        tag="BATCH DETECTION ENGINE",
     )
 
     config = st.session_state.get("config") or {}
@@ -725,12 +741,45 @@ elif page == "🔍 Analyse Traffic":
 # ---------------------------------------------------------------------------
 
 elif page == "🚨 Alerts":
-    st.title("🚨 Alerts")
+    render_page_header(
+        "Security Alerts & Triage",
+        "Search, filter, and prioritise flagged DDoS detections and anomalous flows requiring human investigation.",
+        tag="ALERT QUEUE",
+    )
 
     results_df = st.session_state.get("results_df")
     if results_df is None:
         st.info("No analysis results yet.  Run analysis in the **Analyse Traffic** page.", icon="ℹ️")
         st.stop()
+
+    ak1, ak2, ak3 = st.columns(3)
+    with ak1:
+        render_kpi_card(
+            "Likely Known Attacks",
+            f"{int((results_df['alert_status'] == 'LIKELY_KNOWN_ATTACK').sum()):,}",
+            subtitle="High-confidence classifier alerts",
+            icon="⚠️",
+            tone="coral",
+            accent_surface=True,
+        )
+    with ak2:
+        render_kpi_card(
+            "Anomalies · Investigate",
+            f"{int((results_df['alert_status'] == 'ANOMALOUS_REVIEW').sum()):,}",
+            subtitle="Isolation Forest deviations",
+            icon="🔎",
+            tone="purple",
+            accent_surface=True,
+        )
+    with ak3:
+        render_kpi_card(
+            "Benign · No Alert",
+            f"{int((results_df['alert_status'] == 'NO_ALERT').sum()):,}",
+            subtitle="Flows below alert thresholds",
+            icon="✓",
+            tone="blue",
+        )
+    st.markdown("<div style='height: 0.9rem'></div>", unsafe_allow_html=True)
 
     # Filters & search
     col_f1, col_f2, col_f3, col_f4 = st.columns([2, 2, 1, 1])
@@ -816,7 +865,11 @@ elif page == "🚨 Alerts":
 # ---------------------------------------------------------------------------
 
 elif page == "📋 Flow Details":
-    st.title("📋 Flow Details")
+    render_page_header(
+        "Individual Flow Investigation",
+        "Inspect per-flow model predictions, calibrated thresholds, anomaly scores, and key feature comparisons.",
+        tag="FLOW FORENSICS",
+    )
 
     results_df = st.session_state.get("results_df")
     if results_df is None:
@@ -829,25 +882,51 @@ elif page == "📋 Flow Details":
     row = results_df.iloc[idx]
 
     alert_status = row.get("alert_status", "—")
+    src_name = html.escape(str(row.get("source_file", "—")))
+    reason_safe = html.escape(str(row.get("alert_reason", "—")))
     st.markdown(
-        f"### {_status_badge(alert_status)}",
+        f"""
+        <div class="nids-panel">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                <div>{_status_badge(alert_status)}</div>
+                <span style="font-size:0.82rem; color:#6B7280;">Flow Record <strong>#{idx:,}</strong> · Source: <code>{src_name}</code></span>
+            </div>
+            <div style="font-size:0.92rem; color:#252832;">
+                <strong>Decision Rationale:</strong> {reason_safe}
+            </div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
-    st.markdown(f"**Alert reason:** {row.get('alert_reason', '—')}")
-    st.divider()
 
     sup_prob = row.get("supervised_probability")
     anom_score = row.get("anomaly_score")
     col1, col2, col3 = st.columns(3)
-    col1.metric("Supervised Prediction", row.get("supervised_prediction") or "—")
-    col2.metric(
-        "Confidence",
-        f"{sup_prob:.2%}" if pd.notna(sup_prob) else "—",
-    )
-    col3.metric(
-        "Anomaly Score",
-        f"{anom_score:.4f}" if pd.notna(anom_score) else "—",
-    )
+    with col1:
+        pred_val = str(row.get("supervised_prediction") or "—")
+        render_kpi_card(
+            "Supervised Prediction",
+            pred_val,
+            subtitle="Random Forest class output",
+            icon="🎯",
+            tone="coral" if pred_val != "BENIGN" and pred_val != "—" else "blue",
+        )
+    with col2:
+        render_kpi_card(
+            "Classifier Confidence",
+            f"{sup_prob:.2%}" if pd.notna(sup_prob) else "—",
+            subtitle="Predicted class probability",
+            icon="📐",
+            tone="peach",
+        )
+    with col3:
+        render_kpi_card(
+            "Anomaly Score",
+            f"{anom_score:.4f}" if pd.notna(anom_score) else "—",
+            subtitle="Lower / negative = more unusual",
+            icon="🧭",
+            tone="purple",
+        )
 
     st.divider()
     sup_art = st.session_state.get("supervised_artefact")
@@ -892,7 +971,11 @@ elif page == "📋 Flow Details":
 # ---------------------------------------------------------------------------
 
 elif page == "📊 Visual Analytics":
-    st.title("📊 Visual Analytics")
+    render_page_header(
+        "Visual Traffic Analytics",
+        "Explore alert distributions, anomaly score histograms, class predictions, and temporal flow trends.",
+        tag="VISUAL TELEMETRY",
+    )
 
     results_df = st.session_state.get("results_df")
     if results_df is None:
@@ -929,19 +1012,28 @@ elif page == "📊 Visual Analytics":
     if "supervised_prediction" in results_df.columns:
         pred_counts = results_df["supervised_prediction"].value_counts().reset_index()
         pred_counts.columns = ["Predicted Class", "Flows"]
+        bar_colours = [
+            PALETTE["pastel_blue"] if str(c).upper() == "BENIGN" else PALETTE["pastel_coral"]
+            for c in pred_counts["Predicted Class"]
+        ]
+        bar_borders = [
+            PALETTE["benign_ink"] if str(c).upper() == "BENIGN" else PALETTE["attack_ink"]
+            for c in pred_counts["Predicted Class"]
+        ]
         fig_pred = go.Figure(go.Bar(
             x=pred_counts["Predicted Class"],
             y=pred_counts["Flows"],
-            text=pred_counts["Flows"],
+            marker=dict(color=bar_colours, line=dict(color=bar_borders, width=1.1)),
+            text=[f"{v:,}" for v in pred_counts["Flows"]],
             textposition="outside",
+            textfont=dict(color=PALETTE["text_primary"]),
         ))
+        apply_plotly_theme(fig_pred, title="Supervised Classifier Predictions")
+        max_pred_y = float(pred_counts["Flows"].max()) if len(pred_counts) else 1.0
         fig_pred.update_layout(
-            title="Supervised Classifier Predictions",
             xaxis_title="Class",
             yaxis_title="Number of Flows",
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            font_color="white",
+            yaxis=dict(range=[0, max_pred_y * 1.16]),
         )
         st.plotly_chart(fig_pred, width="stretch")
 
@@ -963,11 +1055,10 @@ elif page == "📊 Visual Analytics":
 # ---------------------------------------------------------------------------
 
 elif page == "📈 Model Evaluation":
-    st.title("📈 Model Evaluation")
-    st.caption(
-        "Metrics shown here are computed on the **held-out test set only** "
-        "and reflect performance on the CIC-IDS2017 benchmark.  "
-        "They do not predict performance on real-world traffic."
+    render_page_header(
+        "Academic Model Evaluation",
+        "Held-out test metrics, confusion matrices, feature importances, and unseen-attack generalisation results on CIC-IDS2017.",
+        tag="BENCHMARK VALIDATION",
     )
 
     import json
@@ -1023,17 +1114,17 @@ elif page == "📈 Model Evaluation":
             cm = sup_metrics.get("confusion_matrix")
             if cm:
                 fig_cm = go.Figure(go.Heatmap(
-                    z=cm, colorscale="Blues",
-                    text=[[str(v) for v in row] for row in cm],
+                    z=cm,
+                    colorscale=PASTEL_HEATMAP_SCALE,
+                    text=[[f"{v:,}" for v in row] for row in cm],
                     texttemplate="%{text}",
+                    textfont={"color": PALETTE["text_primary"], "size": 13},
                     x=["Pred: BENIGN", "Pred: DDOS_ATTACK"],
                     y=["True: BENIGN", "True: DDOS_ATTACK"],
                 ))
-                fig_cm.update_layout(
+                apply_plotly_theme(
+                    fig_cm,
                     title="Random Forest Confusion Matrix (Held-Out Test Set)",
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(0,0,0,0)",
-                    font_color="white",
                 )
                 st.plotly_chart(fig_cm, width="stretch")
 
@@ -1045,15 +1136,17 @@ elif page == "📈 Model Evaluation":
                     x=tf_df["importance"],
                     y=tf_df["feature"],
                     orientation="h",
+                    marker=dict(
+                        color=PALETTE["pastel_blue"],
+                        line=dict(color=PALETTE["brand"], width=1.0),
+                    ),
                 ))
-                fig_fi.update_layout(
+                apply_plotly_theme(
+                    fig_fi,
                     title="Top Random Forest Features",
-                    xaxis_title="Mean Decrease in Impurity",
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(0,0,0,0)",
-                    font_color="white",
-                    height=420,
+                    height=440,
                 )
+                fig_fi.update_layout(xaxis_title="Mean Decrease in Impurity")
                 st.plotly_chart(fig_fi, width="stretch")
 
             lr_base = sup_metrics.get("baseline_logistic_regression")
@@ -1147,6 +1240,7 @@ elif page == "📈 Model Evaluation":
                 data=report_text.encode("utf-8"),
                 file_name="EVALUATION_REPORT.md",
                 mime="text/markdown",
+                on_click="ignore",
             )
             st.markdown(report_text)
         else:
@@ -1161,59 +1255,92 @@ elif page == "📈 Model Evaluation":
 # ---------------------------------------------------------------------------
 
 elif page == "💾 Export":
-    st.title("💾 Export Results")
+    render_page_header(
+        "Export Analysis & Reports",
+        "Download complete flow detection records, filtered alert subsets, JSON run summaries, and the academic evaluation report.",
+        tag="DATA EXPORT",
+    )
 
     results_df = st.session_state.get("results_df")
     if results_df is None:
         st.info("No results to export.  Run analysis first.", icon="ℹ️")
         st.stop()
 
+    def _df_to_csv_bytes_fast(df_in: pd.DataFrame) -> bytes:
+        """Serialize DataFrame to UTF-8 CSV bytes on-demand (PyArrow fast path)."""
+        import io
+        try:
+            import pyarrow as pa
+            import pyarrow.csv as pacsv
+
+            buf = io.BytesIO()
+            table = pa.Table.from_pandas(df_in, preserve_index=False)
+            pacsv.write_csv(table, buf)
+            return buf.getvalue()
+        except Exception:
+            return df_in.to_csv(index=False).encode("utf-8")
+
+    ts_slug = pd.Timestamp.now().strftime("%Y%m%d_%H%M%S")
+    n_total_exp = len(results_df)
+    n_alerts_exp = int((results_df["alert_status"] != "NO_ALERT").sum())
+
     col1, col2 = st.columns(2)
 
     with col1:
-        st.subheader("Export all results")
-        csv_all = results_df.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label="📥 Download all results (CSV)",
-            data=csv_all,
-            file_name=f"nids_all_results_{pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')}.csv",
-            mime="text/csv",
-        )
+        with st.container(border=True):
+            st.subheader("Export all analysed flows")
+            st.caption(f"Full dataset output including hybrid verdicts ({n_total_exp:,} rows).")
+            st.download_button(
+                label="📥 Download all results (CSV)",
+                data=lambda: _df_to_csv_bytes_fast(results_df),
+                file_name=f"nids_all_results_{ts_slug}.csv",
+                mime="text/csv",
+                on_click="ignore",
+            )
 
     with col2:
-        st.subheader("Export alerts only")
-        alerts_df = results_df[results_df["alert_status"] != "NO_ALERT"]
-        csv_alerts = alerts_df.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label=f"📥 Download alerts only ({len(alerts_df):,} rows, CSV)",
-            data=csv_alerts,
-            file_name=f"nids_alerts_{pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')}.csv",
-            mime="text/csv",
-        )
+        with st.container(border=True):
+            st.subheader("Export flagged alerts only")
+            st.caption(f"Filtered subset of attacks and anomalies ({n_alerts_exp:,} rows).")
+            st.download_button(
+                label=f"📥 Download alerts only ({n_alerts_exp:,} rows, CSV)",
+                data=lambda: _df_to_csv_bytes_fast(
+                    results_df[results_df["alert_status"] != "NO_ALERT"]
+                ),
+                file_name=f"nids_alerts_{ts_slug}.csv",
+                mime="text/csv",
+                on_click="ignore",
+            )
 
-    st.divider()
+    st.markdown("<div style='height: 0.6rem'></div>", unsafe_allow_html=True)
     c_extra1, c_extra2 = st.columns(2)
     with c_extra1:
         summary = st.session_state.get("summary")
         if summary:
-            st.subheader("Export analysis summary (JSON)")
-            st.download_button(
-                label="📥 Download summary (JSON)",
-                data=json.dumps(summary, indent=2, default=str).encode("utf-8"),
-                file_name=f"nids_summary_{pd.Timestamp.now().strftime('%Y%m%d_%H%M%S')}.json",
-                mime="application/json",
-            )
+            with st.container(border=True):
+                st.subheader("Export analysis summary (JSON)")
+                st.caption("Batch timing, throughput, and alert counts metadata.")
+                st.download_button(
+                    label="📥 Download summary (JSON)",
+                    data=lambda: json.dumps(summary, indent=2, default=str).encode("utf-8"),
+                    file_name=f"nids_summary_{ts_slug}.json",
+                    mime="application/json",
+                    on_click="ignore",
+                )
     with c_extra2:
         eval_dir_exp = Path((st.session_state.get("config") or {}).get("paths", {}).get("evaluation_dir", "reports/evaluation"))
         rep_path_exp = eval_dir_exp / "EVALUATION_REPORT.md"
         if rep_path_exp.exists():
-            st.subheader("Export academic evaluation report")
-            st.download_button(
-                label="📥 Download EVALUATION_REPORT.md",
-                data=rep_path_exp.read_text(encoding="utf-8").encode("utf-8"),
-                file_name="EVALUATION_REPORT.md",
-                mime="text/markdown",
-            )
+            with st.container(border=True):
+                st.subheader("Export academic evaluation report")
+                st.caption("Methodology, benchmark metrics, and unseen-attack discussion.")
+                st.download_button(
+                    label="📥 Download EVALUATION_REPORT.md",
+                    data=lambda: rep_path_exp.read_text(encoding="utf-8").encode("utf-8"),
+                    file_name="EVALUATION_REPORT.md",
+                    mime="text/markdown",
+                    on_click="ignore",
+                )
 
     st.divider()
     st.caption(

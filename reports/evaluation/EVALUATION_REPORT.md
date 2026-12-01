@@ -1,6 +1,6 @@
 # AI-NIDS — Final Academic Evaluation Report
 
-**Generated:** 2026-11-30T22:43:39.229659
+**Generated:** 2026-12-01T02:03:18.937651
 
 ## 1. Environment and Reproducibility
 - **OS / Platform:** `Windows-11-10.0.26200-SP0`
@@ -24,7 +24,7 @@ Test set size: **39,520** flows (23,310 Benign / 16,210 DDoS).
 | Baseline (Logistic Regression) | 0.9979 | 0.9967 | 0.9982 | 0.9975 | 0.00227 | 0.9995 | 0.9989 |
 
 - **Hybrid alert breakdown on test split:** `{'NO_ALERT': 22342, 'LIKELY_KNOWN_ATTACK': 16204, 'ANOMALOUS_REVIEW': 974}`
-- **Offline batch processing performance:** `0.791s` for `39,520` flows (**49,971.0 flows/s**). *(Offline batch throughput; not equivalent to live real-time detection latency.)*
+- **Offline batch processing performance:** `0.579s` for `39,520` flows (**68,229.6 flows/s**). *(Offline batch throughput; not equivalent to live real-time detection latency.)*
 
 ## 3. Unseen-Attack Experiment (Withheld PortScan Capture)
 > **Scope note:** This evaluates generalisation from benign/DDoS training to the held-out PortScan capture (`Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv`), **not** universal zero-day detection.
